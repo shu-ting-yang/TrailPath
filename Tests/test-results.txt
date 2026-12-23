@@ -1,0 +1,29 @@
+PASS: Paris fixed race date
+PASS: Paris taper
+PASS: Paris immediate rest
+PASS: Paris recovery block
+PASS: Eryri fixed race date
+PASS: Eryri taper
+PASS: Eryri recovery
+PASS: TMB first and last days
+PASS: TMB recovery
+PASS: four logged period rest days
+PASS: no invented cycle forecast
+PASS: seven-day travel pause
+PASS: post-travel load reduction
+PASS: travel leaves race date intact
+PASS: manual date and duration override
+PASS: no duplicate at original date
+PASS: protected recovery overrides moved session
+PASS: pain hold
+PASS: deduplicate overlapping Health workouts, prefer more complete record
+PASS: missing fields stay unknown
+PASS: duplicate UUID removed; distinct workout retained
+PASS: separate workouts are not collapsed
+PASS: optional Health fields persist
+PASS: insufficient history is conservative
+PASS: prerequisite gate for 100 miles
+PASS: valid year-long plan
+PASS: local state round trip
+
+27 checks passed.

@@ -1,0 +1,162 @@
+import SwiftUI
+import EventKit
+
+@MainActor final class Model: ObservableObject {
+    @Published var state=PlanState() { didSet { persist(); if !applyingCalendar && autoPublish && !state.calendarID.isEmpty && (oldValue.races != state.races || oldValue.pauses != state.pauses || oldValue.periodStarts != state.periodStarts || oldValue.manualPeriods != state.manualPeriods || oldValue.restDays != state.restDays || oldValue.baseline != state.baseline || oldValue.activityHistoryConfirmed != state.activityHistoryConfirmed || oldValue.edits != state.edits || oldValue.painHold != state.painHold) { queueCalendar() } } }
+    @Published var autoPublish=UserDefaults.standard.bool(forKey:"autoPublish") { didSet { UserDefaults.standard.set(autoPublish,forKey:"autoPublish"); if autoPublish { queueCalendar() } } }
+    private var applyingCalendar=false
+    private var pending:Task<Void,Never>?
+    func queueCalendar() { pending?.cancel(); pending=Task { try? await Task.sleep(nanoseconds:700_000_000); guard !Task.isCancelled, !busy, autoPublish, !state.calendarID.isEmpty else {return}; syncCalendar() } }
+    @Published var status="No live data imported yet. Connect in Settings."
+    @Published var busy=false
+    @Published var healthEnabled=UserDefaults.standard.bool(forKey:"healthEnabled")
+    @Published var calendarChoices:[EKCalendar]=[]
+    let health=HealthBridge(); let calendar=CalendarBridge()
+    private var url:URL { let d=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("TrailPath",isDirectory:true); try? FileManager.default.createDirectory(at:d,withIntermediateDirectories:true); return d.appendingPathComponent("plan.json") }
+    init() { if let data = try? Data(contentsOf: url), let loaded = try? JSONDecoder().decode(PlanState.self, from: data) { state = loaded; if state.activities.contains(where: { !$0.id.hasPrefix("health-") }) { state.activities.removeAll { !$0.id.hasPrefix("health-") }; state.activityHistoryConfirmed = false; persist() } }; if EKEventStore.authorizationStatus(for: .event) == .fullAccess { calendarChoices = calendar.calendars } }
+    func persist() { do { let data=try JSONEncoder().encode(state); var f=url; try data.write(to:f,options:[.atomic,.completeFileProtection]); var values=URLResourceValues(); values.isExcludedFromBackup=true; try f.setResourceValues(values) } catch { status="Local save failed: \(error.localizedDescription)" } }
+    var today:Date { Days.day(Date()) }
+    func rows(_ from:Date,_ count:Int)->[Session] { Planner.schedule(state,from:from,days:count,today:today) }
+    func update(_ row:Session,date:Date,title:String,minutes:Int,allDay:Bool,skip:Bool=false) { state.edits[row.id]=Edit(date:date,title:title,minutes:minutes,allDay:allDay,skipped:skip) }
+    func connectHealth() async { guard !busy else { return }; do { try await health.authorize(); healthEnabled=true; UserDefaults.standard.set(true,forKey:"healthEnabled"); await refresh() } catch { status=error.localizedDescription } }
+    func connectCalendar() async { do { try await calendar.authorize(); calendarChoices=calendar.calendars; status="Choose a dedicated writable training calendar below." } catch { status=error.localizedDescription } }
+    func setCalendar(_ id:String) { if state.calendarID != id { autoPublish=false; state.calendarID=id; state.published=[:]; status="Calendar selected. Tap Sync calendar to publish." } }
+    func syncCalendar(write:Bool=true) { guard !busy else { return }; do { applyingCalendar=true; defer { applyingCalendar=false }; state=try calendar.sync(state,today:today,allowWrites:write); status=write ? "Calendar refreshed and next 42 days reconciled." : "Calendar changes imported." } catch { status=error.localizedDescription } }
+    func refresh() async {
+        guard !busy else { return }; busy=true; defer { busy=false }; var messages:[String]=[]
+        if healthEnabled {
+            do {
+                let r=Planner.merge(try await health.workouts())
+                if r.isEmpty {
+                    // HealthKit returns an empty result both when no matching samples exist
+                    // and when read access is denied, so don't erase a useful local import.
+                    if state.activities.isEmpty {
+                        state.activityHistoryConfirmed=false
+                        messages.append("Apple Health returned no workouts. Confirm that workouts exist in Health and that TrailPath has Workouts read access in Health > profile > Apps and Services. HealthKit does not tell apps whether read access was denied.")
+                    } else {
+                        messages.append("Apple Health returned no workouts; keeping the previous \(state.activities.count) imported workouts. Check Health app data and TrailPath's Workouts read access.")
+                    }
+                } else {
+                    state.activities=r
+                    messages.append("Apple Health: \(r.count) workouts. Verify against Suunto before using imported history.")
+                }
+            } catch {
+                state.activityHistoryConfirmed=false
+                messages.append("Workout import failed; previous records retained, manual baseline used. \(error.localizedDescription)")
+            }
+            do { state.periodStarts=try await health.periodStarts() }
+            catch { messages.append("Period import failed; previous records retained. \(error.localizedDescription)") }
+        }
+        if !state.calendarID.isEmpty { do { applyingCalendar=true; defer { applyingCalendar=false }; state=try calendar.sync(state,today:today,allowWrites:autoPublish); messages.append(autoPublish ? "Calendar reconciled." : "Calendar changes imported.") } catch { messages.append(error.localizedDescription) } }
+        status=messages.isEmpty ? "No integrations connected yet." : messages.joined(separator:" ")
+    }
+    func removeHealth() { healthEnabled=false; UserDefaults.standard.set(false,forKey:"healthEnabled"); state.periodStarts=[]; state.activities=[]; state.activityHistoryConfirmed=false; status="Health cache cleared. Revoke access in Apple Health if desired." }
+}
+
+@main struct TrailPathApp: App {
+    @StateObject private var model=Model()
+    @Environment(\.scenePhase) var phase
+    var body: some Scene { WindowGroup { Root().environmentObject(model).task { await model.refresh() }.onChange(of:phase) { _,p in if p == .active { Task { await model.refresh() } } }.onReceive(NotificationCenter.default.publisher(for:.EKEventStoreChanged)) { _ in if !model.state.calendarID.isEmpty && !model.busy { model.syncCalendar(write:false) } } } }
+}
+struct Root:View {
+    var body:some View { TabView { TodayView().tabItem { Label("Today",systemImage:"sun.max") }; ScheduleView().tabItem { Label("Plan",systemImage:"calendar") }; GoalsView().tabItem { Label("Goals",systemImage:"mountain.2") }; LogView().tabItem { Label("Progress",systemImage:"chart.bar.xaxis") }; SettingsView().tabItem { Label("Settings",systemImage:"gearshape") } }.tint(Color(red:0.10,green:0.42,blue:0.36)) }
+}
+struct TodayView:View {
+    @EnvironmentObject var m:Model
+    @State private var edit:Session?
+    var body:some View { NavigationStack { ScrollView { VStack(alignment:.leading,spacing:18) {
+        Text(m.today.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.subheadline).foregroundStyle(.secondary)
+        if let r=m.state.races.filter({Days.day($0.end)>=m.today}).sorted(by:{$0.start<$1.start}).first { VStack(alignment:.leading,spacing:5) { Text("NEXT MILESTONE").font(.caption.weight(.semibold)).tracking(1); Text(r.name).font(.title2.bold()); Text("\(max(0,Days.between(m.today,r.start))) days to go").font(.subheadline) }.frame(maxWidth:.infinity,alignment:.leading).padding(20).background(.teal.opacity(0.12),in:RoundedRectangle(cornerRadius:20)) }
+        let rows=m.rows(m.today,1)
+        if rows.isEmpty { Text("No scheduled workout today. Rest or gentle movement is fine.").font(.headline) }
+        if rows.filter({$0.minutes>0 && $0.sport != .rest}).count>1 { Label("Schedule conflict — choose only one session, do not stack.",systemImage:"exclamationmark.triangle").foregroundStyle(.orange) }
+        ForEach(rows) { row in VStack(alignment:.leading,spacing:10) { Text(row.phase.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary); Text(row.title).font(.largeTitle.bold()); Text(row.minutes>0 ? "\(row.minutes) min  ·  \(row.sport.title)" : row.fixed ? "Event day" : "No required workout").font(.title3); Text(row.detail).font(.body); let actual=Planner.matches(row,m.state.activities); if !actual.isEmpty { Label("Logged \(actual.reduce(0){$0+$1.minutes}) min matching activity",systemImage:"checkmark.circle").foregroundStyle(.teal) }; if m.state.done.contains(row.id) { Label("Manually marked complete",systemImage:"checkmark.circle.fill").foregroundStyle(.teal) }; if !row.fixed && row.sport != .rest { Button(m.state.done.contains(row.id) ? "Undo completion" : "Mark complete manually") { if m.state.done.contains(row.id) { m.state.done.remove(row.id) } else { m.state.done.insert(row.id) } }.buttonStyle(.bordered); Button("Move or shorten") { edit=row }.buttonStyle(.bordered) } }.frame(maxWidth:.infinity,alignment:.leading).padding(20).background(.thinMaterial,in:RoundedRectangle(cornerRadius:20)) }
+        Button { m.state.painHold.toggle() } label: { Label(m.state.painHold ? "End recovery hold" : "I need recovery / pain hold",systemImage:"heart.text.square") }.buttonStyle(.bordered)
+        Text("Coming up").font(.title2.bold()); ForEach(m.rows(Days.add(m.today,1),6)) { row in SessionLine(row:row) }
+        Text(m.status).font(.footnote).foregroundStyle(.secondary)
+    }.padding() }.navigationTitle("TrailPath").toolbar { Button { Task { await m.refresh() } } label:{ Image(systemName:"arrow.clockwise") }.disabled(m.busy) }.sheet(item:$edit) { EditView(row:$0) } } }
+}
+struct SessionLine:View { let row:Session; var body:some View { HStack { VStack(alignment:.leading,spacing:4) { Text(row.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))).font(.caption).foregroundStyle(.secondary); Text(row.title).font(.headline); Text(row.phase).font(.caption).foregroundStyle(.secondary) }; Spacer(); if row.minutes>0 { Text("\(row.minutes)m").monospacedDigit() } else { Text(row.fixed ? "Event" : "Rest").foregroundStyle(.secondary) } } } }
+struct ScheduleView:View {
+    @EnvironmentObject var m:Model
+    @State private var offset=0; @State private var edit:Session?; @State private var pause=false
+    var body:some View { NavigationStack { List {
+        Section { HStack { Button {offset-=1} label:{Image(systemName:"chevron.left")}.buttonStyle(.borderless); Spacer(); Text(Days.add(Days.monday(m.today),offset*7).formatted(.dateTime.day().month().year())).font(.headline); Spacer(); Button {offset+=1} label:{Image(systemName:"chevron.right")}.buttonStyle(.borderless) }; let rows=m.rows(Days.add(Days.monday(m.today),offset*7),7); Text("\(rows.filter{$0.sport.foot}.reduce(0){$0+$1.minutes}) min planned time on feet").font(.subheadline).foregroundStyle(.secondary); ForEach(rows) { r in Button {edit=r} label:{SessionLine(row:r)}.buttonStyle(.plain).disabled(r.fixed || (r.sport == .rest && ["Recovery","Pause","Post-event recovery"].contains(r.phase))) }; if rows.isEmpty { Text("No sessions") } }
+        Section("Schedule tools") { Button("Pause for travel / rest") {pause=true}; Button("Return to this week") {offset=0}; Button("Sync calendar (42 days)") {m.syncCalendar()}.disabled(m.state.calendarID.isEmpty || m.busy); Text("Moving a workout may conflict with another. Never stack missed sessions; shorten or skip instead. Calendar edits are imported on refresh.").font(.footnote).foregroundStyle(.secondary) }
+        Section("Travel / recovery blocks") { ForEach(m.state.pauses) { p in VStack(alignment:.leading) {Text(p.label);Text("\(p.start.formatted(date:.abbreviated,time:.omitted)) – \(p.end.formatted(date:.abbreviated,time:.omitted))").font(.caption)} }.onDelete { m.state.pauses.remove(atOffsets:$0) } }
+    }.navigationTitle("Training plan").sheet(item:$edit){EditView(row:$0)}.sheet(isPresented:$pause){PauseView()} } }
+}
+struct EditView:View {
+    @EnvironmentObject var m:Model; @Environment(\.dismiss) var dismiss
+    let row:Session; @State var date:Date; @State var title:String; @State var minutes:Int; @State var allDay:Bool
+    init(row:Session) {self.row=row; _date=State(initialValue:row.allDay ? row.date : (Calendar.current.component(.hour,from:row.date)==0 ? Days.time(row.date) : row.date)); _title=State(initialValue:row.title); _minutes=State(initialValue:row.minutes); _allDay=State(initialValue:row.allDay)}
+    var blocked:Bool { let other=Planner.session(date,m.state,today:m.today); return Days.key(date) != Days.key(row.date) && (other.fixed || (other.sport == .rest && ["Recovery","Pause","Post-event recovery"].contains(other.phase))) }
+    var body:some View { NavigationStack { Form { Text(row.detail); TextField("Workout title",text:$title); Toggle("All-day",isOn:$allDay); DatePicker("Date / time",selection:$date,displayedComponents:allDay ? [.date] : [.date,.hourAndMinute]); Stepper("Duration: \(minutes) min",value:$minutes,in:0...600,step:5); if blocked { Text("That day is reserved for an event or recovery.").foregroundStyle(.red) }; Button("Skip this workout",role:.destructive){m.update(row,date:date,title:title,minutes:minutes,allDay:allDay,skip:true);dismiss()}; Button("Restore automatic plan"){m.state.edits.removeValue(forKey:row.id);dismiss()} }.navigationTitle("Adjust session").toolbar { ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}}; ToolbarItem(placement:.confirmationAction){Button("Save"){m.update(row,date:date,title:title,minutes:minutes,allDay:allDay);dismiss()}.disabled(blocked || title.isEmpty)} } } }
+}
+struct PauseView:View { @EnvironmentObject var m:Model; @Environment(\.dismiss) var dismiss; @State var start=Days.day(Date()); @State var end=Days.add(Date(),6); @State var label="Overseas travel"; var body:some View { NavigationStack { Form { TextField("Reason (private)",text:$label);DatePicker("Start",selection:$start,displayedComponents:.date);DatePicker("End (inclusive)",selection:$end,in:Days.day(start)...,displayedComponents:.date);Text("The app removes workouts inside the block, preserves race dates and reduces the following week's load. It will not squeeze missed workouts into later days.") }.navigationTitle("Pause training").toolbar { ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}};ToolbarItem(placement:.confirmationAction){Button("Save"){m.state.pauses.append(Pause(start:Days.day(start),end:Days.day(end),label:label));dismiss()}.disabled(end<start)} } } } }
+struct GoalsView:View {
+    @EnvironmentObject var m:Model; @State private var show=false; @State private var selection:Race?
+    var body:some View { NavigationStack { List { Section("Your events") { ForEach(m.state.races.sorted{$0.start<$1.start}){r in Button{selection=r}label:{VStack(alignment:.leading,spacing:4){Text(r.name).font(.headline);Text("\(r.start.formatted(date:.abbreviated,time:.omitted))\(r.end==r.start ? "" : " – \(r.end.formatted(date:.abbreviated,time:.omitted))")").font(.subheadline).foregroundStyle(.secondary);Text(r.completed ? "Completed" : r.kind.rawValue).font(.caption).foregroundStyle(.secondary)}}.buttonStyle(.plain) };Button("Add race / hike") {show=true} }
+        Section("Long-term pathway") { ForEach([RaceKind.ultra50,.ultra100,.ultra100M]) { k in HStack { VStack(alignment:.leading){Text(k.rawValue).font(.headline);Text("At least \(k.minimumBuild) build weeks; readiness dependent").font(.caption).foregroundStyle(.secondary)}; Spacer(); Text(m.state.races.contains{$0.kind==k && $0.completed} ? "Done" : m.state.races.contains{$0.kind==k} ? "Planned" : "Unscheduled").font(.caption) } } }
+        let warnings=Planner.warnings(m.state,today:m.today); if !warnings.isEmpty { Section("Readiness checks") { ForEach(warnings,id:\.self){Text($0).font(.subheadline)} } }
+        Section("Training approach") { Text("Easy aerobic volume, strength, gradual uphill and downhill adaptation, recovery weeks, tapering and fueling practice. Advance only after recovery and consistent training. No automatic race booking.") }
+    }.navigationTitle("Race goals").sheet(isPresented:$show){RaceEditor(race:nil)}.sheet(item:$selection){RaceEditor(race:$0)} } }
+}
+struct RaceEditor:View { @EnvironmentObject var m:Model; @Environment(\.dismiss) var dismiss; let race:Race?; @State var name:String; @State var kind:RaceKind; @State var start:Date; @State var end:Date; @State var completed:Bool
+    init(race:Race?) { self.race=race;_name=State(initialValue:race?.name ?? "");_kind=State(initialValue:race?.kind ?? .ultra50);_start=State(initialValue:race?.start ?? Days.add(Date(),120));_end=State(initialValue:race?.end ?? Days.add(Date(),120));_completed=State(initialValue:race?.completed ?? false) }
+    var body:some View { NavigationStack { Form { TextField("Event name",text:$name);Picker("Distance / type",selection:$kind){ForEach(RaceKind.allCases){Text($0.rawValue).tag($0)}};DatePicker("Date",selection:$start,displayedComponents:.date);if kind == .hike {DatePicker("End",selection:$end,in:Days.day(start)...,displayedComponents:.date)};Toggle("Completed and recovered",isOn:$completed).disabled(start>m.today); if let race {Button("Remove event",role:.destructive){m.state.races.removeAll{$0.id==race.id};dismiss()}};Text("Changing an event regenerates the surrounding build, taper and recovery. Existing manual session edits are retained unless protected by recovery.").font(.footnote) }.navigationTitle(race==nil ? "Add goal" : "Edit goal").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}};ToolbarItem(placement:.confirmationAction){Button("Save"){let r=Race(id:race?.id ?? UUID(),name:name,kind:kind,start:Days.day(start),end:kind == .hike ? Days.day(end) : Days.day(start),completed:completed && start<=m.today);m.state.races.removeAll{$0.id==r.id};m.state.races.append(r);dismiss()}.disabled(name.isEmpty || (kind == .hike && end<start))}} } }
+}
+struct LogView: View {
+    @EnvironmentObject var m: Model
+    @State private var showsImportedActivities = false
+    var body: some View { NavigationStack { List {
+        Section("Last 7 days · imported only") {
+            let acts=m.state.activities.filter{ (0...6).contains(Days.between($0.start,m.today)) }
+            let foot=acts.filter{$0.sport.foot}
+            let distances=foot.compactMap(\.km)
+            let elevations=foot.compactMap(\.elevation)
+            HStack { Text("Time on feet"); Spacer(); Text(foot.isEmpty ? "—" : "\(foot.reduce(0){$0+$1.minutes}) min") }
+            HStack { Text("Known distance"); Spacer(); Text(distances.isEmpty ? "—" : String(format:"%.1f km",distances.reduce(0,+))) }
+            HStack { Text("Known elevation gain"); Spacer(); Text(elevations.isEmpty ? "—" : "\(Int(elevations.reduce(0,+))) m") }
+            if !foot.isEmpty { Text("Distance available: \(distances.count)/\(foot.count) · Elevation: \(elevations.count)/\(foot.count) workouts").font(.caption).foregroundStyle(.secondary) }
+            let rows=m.rows(Days.add(m.today,-6),7).filter{$0.minutes>0 && $0.sport != .rest}
+            HStack { Text("Matched or marked sessions"); Spacer(); Text("\(rows.filter{m.state.done.contains($0.id) || !Planner.matches($0,m.state.activities).isEmpty}.count) / \(rows.count)") }
+            Text("Missing workouts or fields are not proof of inactivity. Matching means a compatible activity on the same day, not full completion.").font(.caption).foregroundStyle(.secondary)
+        }
+        Section("Apple Health import") {
+            Text(m.status).font(.caption).foregroundStyle(.secondary)
+            if m.state.activities.isEmpty { Text("No workouts returned. Check Suunto → Save to Apple Health and Health permissions.") }
+            else {
+                let all=m.state.activities
+                Text("\(all.count) workouts in the last 180 days · \(all.filter{$0.hr != nil}.count) with average HR").font(.caption)
+                Text("Latest: \(all[0].start.formatted(date:.abbreviated,time:.shortened))").font(.caption)
+                Text("HR may be sparse or wrong at source. It is not used to increase training load. Elevation and distance are reported only when supplied.").font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Refresh Apple Health") { Task { await m.refresh() } }.disabled(m.busy || !m.healthEnabled)
+        }
+        Section {
+            DisclosureGroup("Imported activities (\(m.state.activities.count))", isExpanded: $showsImportedActivities) {
+                ForEach(Array(m.state.activities.prefix(100))) { a in
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(a.title).font(.headline)
+                        Text("\(a.start.formatted(date:.abbreviated,time:.shortened)) · Apple Health / \(a.source)").font(.caption).foregroundStyle(.secondary)
+                        Text("\(a.minutes) min · " + (a.km.map{String(format:"%.2f km",$0)} ?? "Distance unavailable")).font(.subheadline)
+                        if let km=a.km, km>0, [.run,.trail,.hike].contains(a.sport) { Text(String(format:"%.1f min/km (workout average)",Double(a.minutes)/km)).font(.caption) }
+                        Text(a.elevation.map{"\(Int($0)) m ascent"} ?? "Elevation unavailable").font(.caption)
+                        Text(a.hr.map{"Reported avg HR: \(Int($0)) bpm"} ?? "HR unavailable").font(.caption)
+                        if let kcal=a.kcal { Text("\(Int(kcal)) kcal reported").font(.caption) }
+                    }
+                }
+            }
+        }
+    }.navigationTitle("Progress").refreshable{await m.refresh()} } }
+}
+struct SettingsView:View {
+    @EnvironmentObject var m:Model; @State private var manualStart=Days.day(Date())
+    var body:some View { NavigationStack { Form {
+        Section("Connections") { Button(m.healthEnabled ? "Refresh Apple Health data" : "Connect Apple Health") {Task{await m.connectHealth()}};if m.healthEnabled{Button("Stop importing and clear local Health data",role:.destructive){m.removeHealth()}.disabled(m.busy)};Button("Allow calendar access") {Task{await m.connectCalendar()}};if !m.calendarChoices.isEmpty {Picker("Training calendar",selection:Binding(get:{m.state.calendarID},set:{m.setCalendar($0)})){Text("None").tag("");ForEach(m.calendarChoices,id:\.calendarIdentifier){c in Text("\(c.title) · \(c.source.title)").tag(c.calendarIdentifier)}}};Button("Refresh all sources"){Task{await m.refresh()}}.disabled(m.busy);Button("Sync calendar (publish / pull)"){m.syncCalendar()}.disabled(m.busy || m.state.calendarID.isEmpty);Toggle("Automatically publish changes",isOn:$m.autoPublish).disabled(m.state.calendarID.isEmpty);Text(m.status).font(.footnote).foregroundStyle(.secondary) }
+        Section("Starting training load") { Stepper("Initial time on feet: \(m.state.baseline) min/week",value:$m.state.baseline,in:40...600,step:10);Toggle("Use imported history for planning",isOn:$m.state.activityHistoryConfirmed).disabled(m.state.activities.isEmpty);Text("Compare the last four weeks with Suunto before enabling. Missing workouts can distort the training baseline. Future targets are estimates, not fitness clearance.").font(.caption) }
+        Section("Recovery preferences — private") { Stepper("Rest days from period start: \(m.state.restDays)",value:$m.state.restDays,in:0...10);DatePicker("Add logged or expected start",selection:$manualStart,displayedComponents:.date);Button("Add rest block") {if !m.state.manualPeriods.contains(Days.day(manualStart)){m.state.manualPeriods.append(Days.day(manualStart))}};ForEach(m.state.manualPeriods,id:\.self){ d in Text(d.formatted(date:.abbreviated,time:.omitted)) }.onDelete{m.state.manualPeriods.remove(atOffsets:$0)};Text("HealthKit provides logged flow, not Apple's cycle forecasts. Expected dates are manual, optional, and never written to your calendar. The calendar shows only Rest.").font(.caption);Toggle("Pain / recovery hold",isOn:$m.state.painHold) }
+        Section("Privacy") { Text("Health and activity data stay on this device. No additional workout account, API credentials or external training service is required. Calendar sync writes generic workout titles only, not menstrual data. This is a training aid, not medical advice.").font(.footnote) }
+    }.navigationTitle("Settings") } }
+}
