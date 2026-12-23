@@ -7,20 +7,14 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		49431BC430DB3B9300D29B4B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 49431BC330DB3B9300D29B4B /* Assets.xcassets */; };
 		49431BC630DB3B9B00D29B4B /* TrailPathAssets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 49431BC530DB3B9B00D29B4B /* TrailPathAssets.xcassets */; };
-		49431BC930DC769000D29B4B /* Assets 2.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 49431BC830DC769000D29B4B /* Assets 2.xcassets */; };
 		A00000000000000000000031 /* Plan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000021 /* Plan.swift */; };
 		A00000000000000000000032 /* Integrations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000022 /* Integrations.swift */; };
 		A00000000000000000000033 /* TrailPathApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000023 /* TrailPathApp.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		49431BC230DB3B8D00D29B4B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		49431BC330DB3B9300D29B4B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		49431BC530DB3B9B00D29B4B /* TrailPathAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = TrailPathAssets.xcassets; sourceTree = "<group>"; };
-		49431BC730DB3BB500D29B4B /* TrailPathAssets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = TrailPathAssets.xcassets; sourceTree = "<group>"; };
-		49431BC830DC769000D29B4B /* Assets 2.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets 2.xcassets"; sourceTree = "<group>"; };
 		A00000000000000000000009 /* TrailPath.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TrailPath.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A00000000000000000000021 /* Plan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plan.swift; sourceTree = "<group>"; };
 		A00000000000000000000022 /* Integrations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Integrations.swift; sourceTree = "<group>"; };
@@ -45,8 +39,6 @@
 			children = (
 				A00000000000000000000005 /* TrailPath */,
 				A00000000000000000000004 /* Products */,
-				49431BC230DB3B8D00D29B4B /* Assets.xcassets */,
-				49431BC730DB3BB500D29B4B /* TrailPathAssets.xcassets */,
 			);
 			sourceTree = "<group>";
 		};
@@ -66,9 +58,7 @@
 				A00000000000000000000023 /* TrailPathApp.swift */,
 				A00000000000000000000024 /* Info.plist */,
 				A00000000000000000000025 /* TrailPath.entitlements */,
-				49431BC330DB3B9300D29B4B /* Assets.xcassets */,
 				49431BC530DB3B9B00D29B4B /* TrailPathAssets.xcassets */,
-				49431BC830DC769000D29B4B /* Assets 2.xcassets */,
 			);
 			path = TrailPath;
 			sourceTree = "<group>";
@@ -137,8 +127,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				49431BC630DB3B9B00D29B4B /* TrailPathAssets.xcassets in Resources */,
-				49431BC930DC769000D29B4B /* Assets 2.xcassets in Resources */,
-				49431BC430DB3B9300D29B4B /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -243,6 +231,9 @@
 		A00000000000000000000043 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=iphoneos*]" = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CLANG_ENABLE_OBJC_WEAK = YES;
 				CODE_SIGN_ENTITLEMENTS = TrailPath/TrailPath.entitlements;
 				CODE_SIGN_STYLE = Automatic;
@@ -262,6 +253,9 @@
 		A00000000000000000000044 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=iphoneos*]" = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
 				CLANG_ENABLE_OBJC_WEAK = YES;
 				CODE_SIGN_ENTITLEMENTS = TrailPath/TrailPath.entitlements;
 				CODE_SIGN_STYLE = Automatic;
