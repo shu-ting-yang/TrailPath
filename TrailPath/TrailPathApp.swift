@@ -57,7 +57,15 @@ import Security
     // MARK: Cloud plan sync (private Worker in the owner's Cloudflare account)
     // The token is set by the owner as the Worker's SYNC_TOKEN secret and entered
     // once here; it is stored in the Keychain, never in plan state or UserDefaults.
-    static let syncEndpoint = URL(string:"https://trailpath-sync.pages.dev/state")!
+    static let syncEndpoint: URL = {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "trailpath-sync.pages.dev"
+        components.path = "/state"
+        // URLComponents only fails for malformed components; these are
+        // literals, and the fallback keeps the type non-optional.
+        return components.url ?? URL(fileURLWithPath: "/state")
+    }()
     @Published var syncStatus = "Cloud sync not set up."
     @Published var syncConflict = false
     var syncVersion: Int { get { UserDefaults.standard.integer(forKey:"syncVersion") } set { UserDefaults.standard.set(newValue,forKey:"syncVersion") } }

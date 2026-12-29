@@ -1,0 +1,71 @@
+import XCTest
+
+// The test target compiles TrailPath/Plan.swift directly (the planner is
+// Foundation-only), so these run without hosting the app. The same
+// behaviours are covered by the standalone Tests/main.swift checks that CI
+// runs; keep the two in step when planner behaviour changes.
+final class PlannerTests: XCTestCase {
+    private let today = Days.date("2026-12-22")
+
+    func testFixedRaceDates() {
+        let state = PlanState()
+        XCTAssertEqual(
+            Planner.session(Days.date("2027-04-04"), state, today: today).title,
+            "Paris Marathon")
+        XCTAssertEqual(
+            Planner.session(Days.date("2027-05-16"), state, today: today).title,
+            "Eryri 25K")
+        XCTAssertTrue(Planner.session(Days.date("2027-08-26"), state, today: today).fixed)
+        XCTAssertTrue(Planner.session(Days.date("2027-09-06"), state, today: today).fixed)
+    }
+
+    func testHalfMarathonTuneUpTreatment() {
+        var state = PlanState()
+        state.races = [
+            Race(name: "Cambridge Half", kind: .half,
+                 start: Days.date("2027-03-14"), end: Days.date("2027-03-14")),
+            Race(name: "Paris Marathon", kind: .marathon,
+                 start: Days.date("2027-04-04"), end: Days.date("2027-04-04")),
+        ]
+        XCTAssertEqual(RaceKind.half.taper, 5)
+        XCTAssertEqual(RaceKind.half.recovery, 5)
+        XCTAssertEqual(
+            Planner.session(Days.date("2027-03-15"), state, today: today).sport, .rest)
+        XCTAssertNotEqual(
+            Planner.session(Days.date("2027-03-20"), state, today: today).phase,
+            "Post-event recovery")
+        XCTAssertFalse(Planner.warnings(state, today: today)
+            .contains { $0.contains("Paris Marathon: only") })
+    }
+
+    func testAllDayRestSpan() {
+        let day = Days.date("2026-12-28")
+        XCTAssertEqual(Days.key(Days.allDayEnd(day)), "2026-12-28")
+        XCTAssertEqual(Days.allDaySpan(start: day, end: Days.allDayEnd(day)), 1)
+        XCTAssertEqual(Days.allDaySpan(start: day, end: Days.add(day, 1)), 1)
+        XCTAssertEqual(
+            Days.allDaySpan(start: day, end: Days.allDayEnd(Days.add(day, 1))), 2)
+    }
+
+    func testSyncDecisionsNeverOverwrite() {
+        let cloud = CloudPlan(PlanState())
+        XCTAssertEqual(
+            syncDecision(localVersion: 0, dirty: false,
+                         remote: SyncDocument(version: 0, updatedAt: nil, state: nil)),
+            .uploadFirst)
+        XCTAssertEqual(
+            syncDecision(localVersion: 2, dirty: true,
+                         remote: SyncDocument(version: 3, updatedAt: nil, state: cloud)),
+            .conflict)
+        XCTAssertEqual(
+            syncDecision(localVersion: 2, dirty: false,
+                         remote: SyncDocument(version: 2, updatedAt: nil, state: cloud)),
+            .inSync)
+    }
+
+    func testUnknownRaceKindDecodesTolerantly() throws {
+        let kind = try JSONDecoder().decode(
+            RaceKind.self, from: Data("\"Future kind\"".utf8))
+        XCTAssertEqual(kind, .marathon)
+    }
+}
