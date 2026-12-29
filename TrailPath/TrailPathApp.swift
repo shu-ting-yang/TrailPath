@@ -9,6 +9,12 @@ import Security
     private var pending:Task<Void,Never>?
     func queueCalendar() { pending?.cancel(); pending=Task { try? await Task.sleep(nanoseconds:700_000_000); guard !Task.isCancelled, !busy, autoPublish, !state.calendarID.isEmpty else {return}; syncCalendar() } }
     @Published var status="No live data imported yet. Connect in Settings."
+    // Launch/loading screen state. Progress is tied to the real startup
+    // steps in refresh(initial:): local plan, cloud sync, Health, calendar.
+    @Published var isLaunching=true
+    @Published var launchStep="Loading your plan…"
+    @Published var launchProgress=0.0
+    private var launchDeadline:Task<Void,Never>?
     @Published var busy=false
     @Published var healthEnabled=UserDefaults.standard.bool(forKey:"healthEnabled")
     @Published var calendarChoices:[EKCalendar]=[]
@@ -23,10 +29,40 @@ import Security
     func connectCalendar() async { do { try await calendar.authorize(); calendarChoices=calendar.calendars; status="Choose a dedicated writable training calendar below." } catch { status=error.localizedDescription } }
     func setCalendar(_ id:String) { if state.calendarID != id { autoPublish=false; state.calendarID=id; state.published=[:]; status="Calendar selected. Tap Sync calendar to publish." } }
     func syncCalendar(write:Bool=true) { guard !busy else { return }; do { applyingCalendar=true; defer { applyingCalendar=false }; state=try calendar.sync(state,today:today,allowWrites:write); status=write ? "Calendar refreshed and next 42 days reconciled." : "Calendar changes imported." } catch { status=error.localizedDescription } }
-    func refresh() async {
-        guard !busy else { return }; busy=true; defer { busy=false }; var messages:[String]=[]
-        if syncToken != nil { await syncCloud(); messages.append(syncStatus) }
+    func refresh(initial:Bool=false) async {
+        guard !busy else {
+            // Another refresh (e.g. scene became active) beat the initial
+            // one; keep the loading screen until it finishes.
+            if initial { while busy { try? await Task.sleep(nanoseconds:100_000_000) }; launchProgress=1; finishLaunch() }
+            return
+        }; busy=true; defer { busy=false }; var messages:[String]=[]
+        // Count only the startup steps that will actually run, so the
+        // loading bar is determinate and honest.
+        let launchTotal=initial ? 1+(syncToken != nil ? 1:0)+(healthEnabled ? 1:0)+(!state.calendarID.isEmpty ? 1:0) : 0
+        var launchDone=0
+        func launchAdvance(_ step:String) {
+            guard initial else { return }
+            launchDone+=1; launchStep=step
+            launchProgress=min(1,Double(launchDone)/Double(max(1,launchTotal)))
+        }
+        if initial {
+            launchProgress=0; launchStep="Loading your plan…"
+            // Never trap the user on the loading screen: if startup takes
+            // unusually long (e.g. slow network), open the local plan and
+            // let refresh finish in the background.
+            launchDeadline?.cancel()
+            launchDeadline=Task { [weak self] in
+                try? await Task.sleep(nanoseconds:8_000_000_000)
+                guard !Task.isCancelled, let self, self.isLaunching else { return }
+                self.launchStep="Taking longer than usual — opening your local plan…"
+                try? await Task.sleep(nanoseconds:600_000_000)
+                self.finishLaunch()
+            }
+            launchAdvance("Your plan is ready on this phone.")
+        }
+        if syncToken != nil { if initial { launchStep="Syncing your cloud plan…" }; await syncCloud(); messages.append(syncStatus); launchAdvance("Cloud plan checked.") }
         if healthEnabled {
+            if initial { launchStep="Checking Apple Health…" }
             do {
                 let r=Planner.merge(try await health.workouts())
                 if r.isEmpty {
@@ -48,9 +84,16 @@ import Security
             }
             do { state.periodStarts=try await health.periodStarts() }
             catch { messages.append("Period import failed; previous records retained. \(error.localizedDescription)") }
+            launchAdvance("Apple Health checked.")
         }
-        if !state.calendarID.isEmpty { do { applyingCalendar=true; defer { applyingCalendar=false }; state=try calendar.sync(state,today:today,allowWrites:autoPublish); messages.append(autoPublish ? "Calendar reconciled." : "Calendar changes imported.") } catch { messages.append(error.localizedDescription) } }
+        if !state.calendarID.isEmpty { if initial { launchStep="Reconciling your calendar…" }; do { applyingCalendar=true; defer { applyingCalendar=false }; state=try calendar.sync(state,today:today,allowWrites:autoPublish); messages.append(autoPublish ? "Calendar reconciled." : "Calendar changes imported.") } catch { messages.append(error.localizedDescription) }; launchAdvance("Calendar checked.") }
         status=messages.isEmpty ? "No integrations connected yet." : messages.joined(separator:" ")
+        if initial { launchStep="Ready."; launchProgress=1; finishLaunch() }
+    }
+    private func finishLaunch() {
+        guard isLaunching else { return }
+        launchDeadline?.cancel(); launchDeadline=nil
+        isLaunching=false
     }
     func removeHealth() { healthEnabled=false; UserDefaults.standard.set(false,forKey:"healthEnabled"); state.periodStarts=[]; state.activities=[]; state.activityHistoryConfirmed=false; status="Health cache cleared. Revoke access in Apple Health if desired." }
 
@@ -140,10 +183,72 @@ enum Keychain {
 @main struct TrailPathApp: App {
     @StateObject private var model=Model()
     @Environment(\.scenePhase) var phase
-    var body: some Scene { WindowGroup { Root().environmentObject(model).task { await model.refresh() }.onChange(of:phase) { _,p in if p == .active { Task { await model.refresh() } } }.onReceive(NotificationCenter.default.publisher(for:.EKEventStoreChanged)) { _ in if !model.state.calendarID.isEmpty && !model.busy { model.syncCalendar(write:false) } } } }
+    var body: some Scene { WindowGroup { Root().environmentObject(model).task { await model.refresh(initial:true) }.onChange(of:phase) { _,p in if p == .active { Task { await model.refresh() } } }.onReceive(NotificationCenter.default.publisher(for:.EKEventStoreChanged)) { _ in if !model.state.calendarID.isEmpty && !model.busy { model.syncCalendar(write:false) } } } }
 }
 struct Root:View {
-    var body:some View { TabView { TodayView().tabItem { Label("Today",systemImage:"sun.max") }; ScheduleView().tabItem { Label("Plan",systemImage:"calendar") }; GoalsView().tabItem { Label("Goals",systemImage:"mountain.2") }; LogView().tabItem { Label("Progress",systemImage:"chart.bar.xaxis") }; SettingsView().tabItem { Label("Settings",systemImage:"gearshape") } }.tint(Color(red:0.10,green:0.42,blue:0.36)) }
+    @EnvironmentObject var m:Model
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    var body:some View {
+        ZStack {
+            TabView { TodayView().tabItem { Label("Today",systemImage:"sun.max") }; ScheduleView().tabItem { Label("Plan",systemImage:"calendar") }; GoalsView().tabItem { Label("Goals",systemImage:"mountain.2") }; LogView().tabItem { Label("Progress",systemImage:"chart.bar.xaxis") }; SettingsView().tabItem { Label("Settings",systemImage:"gearshape") } }
+                .tint(Color(red:0.10,green:0.42,blue:0.36))
+            if m.isLaunching {
+                LoadingView(step:m.launchStep,progress:m.launchProgress)
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration:0.35),value:m.isLaunching)
+    }
+}
+// Shown after the static launch screen while the first refresh runs.
+// Progress reflects the real startup steps (local plan, cloud sync,
+// Apple Health, calendar) that are enabled for this user.
+struct LoadingView:View {
+    let step:String
+    let progress:Double
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    var body:some View {
+        ZStack {
+            Color("LaunchBackground").ignoresSafeArea()
+            VStack(spacing:20) {
+                Spacer()
+                Image("LaunchMark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width:150,height:150)
+                    .accessibilityHidden(true)
+                VStack(spacing:6) {
+                    Text("TrailPath")
+                        .font(.largeTitle.bold())
+                    Text("Your path to the mountains")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(spacing:10) {
+                    ProgressView(value:min(max(progress,0),1))
+                        .progressViewStyle(.linear)
+                        .tint(Color(red:0.10,green:0.42,blue:0.36))
+                        .animation(reduceMotion ? nil : .easeInOut(duration:0.3),value:progress)
+                    HStack {
+                        Text(step)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(Int((min(max(progress,0),1)*100).rounded()))%")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth:300)
+                .padding(.bottom,48)
+            }
+            .padding(.horizontal,32)
+        }
+        .accessibilityElement(children:.combine)
+        .accessibilityLabel("TrailPath is loading. \(step) \(Int((min(max(progress,0),1)*100).rounded())) percent complete.")
+    }
 }
 struct TodayView:View {
     @EnvironmentObject var m:Model
