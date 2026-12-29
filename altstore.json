@@ -2,7 +2,7 @@
   "name": "TrailPath",
   "identifier": "com.shuting.trailpath.source",
   "subtitle": "Private TrailPath builds for SideStore",
-  "description": "Automatic builds of TrailPath from the main branch. The first release workflow run fills in the version below.",
+  "description": "Automatic builds of TrailPath from the main branch.",
   "iconURL": "https://raw.githubusercontent.com/shu-ting-yang/TrailPath/main/TrailPath/TrailPathAssets.xcassets/AppIcon.appiconset/AppIcon.png",
   "apps": [
     {
@@ -14,9 +14,21 @@
       "iconURL": "https://raw.githubusercontent.com/shu-ting-yang/TrailPath/main/TrailPath/TrailPathAssets.xcassets/AppIcon.appiconset/AppIcon.png",
       "tintColor": "2E7D32",
       "category": "health-fitness",
-      "versions": [],
+      "versions": [
+        {
+          "version": "1.0.2",
+          "buildVersion": "2",
+          "date": "2026-12-29T20:17:39Z",
+          "localizedDescription": "Automatic build 2 from main.",
+          "downloadURL": "https://github.com/shu-ting-yang/TrailPath/releases/download/build-2/TrailPath.ipa",
+          "size": 2174329,
+          "minOSVersion": "17.0"
+        }
+      ],
       "appPermissions": {
-        "entitlements": ["com.apple.developer.healthkit"],
+        "entitlements": [
+          "com.apple.developer.healthkit"
+        ],
         "privacy": {
           "NSHealthShareUsageDescription": "Read your logged menstrual flow and workouts to personalize training and recovery.",
           "NSCalendarsFullAccessUsageDescription": "Read and update the training events you choose to sync."
