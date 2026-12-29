@@ -2,16 +2,23 @@
 """Sign-in identity + auto-retry patch for SideStore/SideSign.
 
 Apple's 25 Dec 2026 GrandSlam change refuses most new anisette
-identities (-20970 / -29004 / -332000) before checking the password.
+identities (-20970 / -29004 / -332000) before checking the password,
+and -22410 when the X-Mme-Device-Id string's case differs between
+provisioning and sign-in init.
 This patch, auth-only:
 1. SideSign Authentication.swift: app-identity headers + "capp" in cpd,
    placeholder serial C02000000000, <macOS; -> <Mac OS X; normalisation.
 2. SideStore AnisetteConfigManager.swift: provision identities with a
    client-info Apple accepts (<Mac OS X;26.2.2;25C56>) and serial
-   C02000000000, so provisioning and sign-in present the same identity.
+   C02000000000, and force the device ID to the stored identifier in
+   lowercase (Swift UUID strings are uppercase; provisioning uses
+   lowercase, and a case mismatch is -22410). GrandSlam init also
+   lowercases X-Mme-Device-Id, so both sides send the exact string.
 3. SideStore SignInOperation.swift: on identity refusal, clear the
    stored identifier + adi blob, rotate to the next anisette server,
-   provision a fresh identity and retry, up to 20 attempts. Stops
+   provision a fresh identity and retry, up to 20 attempts, moving
+   the progress bar each attempt so retrying is visible.
+   -22410 is retryable like the other identity refusals. Stops
    immediately on wrong password, lockout/rate-limit, 2FA errors or
    cancellation. No new endpoints, no credential handling changes.
 """
@@ -33,6 +40,8 @@ def patch(path, pairs):
 
 # 1. SideSign GrandSlam identity
 patch(auth_path, [
+    ('"X-Mme-Device-Id": anisetteData.deviceID,',
+     '"X-Mme-Device-Id": anisetteData.deviceID.lowercased(),'),
     ('"X-Apple-I-SRL-NO": anisetteData.serialNumber,',
      '"X-Apple-I-SRL-NO": (anisetteData.serialNumber.isEmpty || anisetteData.serialNumber == "0") ? "C02000000000" : anisetteData.serialNumber,\n            "capp": "SideStore",'),
     ('''        let headers: [String: String] = [
@@ -64,6 +73,16 @@ patch(root / "SideStore/Core/Anisette/AnisetteConfigManager.swift", [
             $0.clientInfo = "<MacBookPro17,1> <Mac OS X;26.2.2;25C56> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"'''),
     ('''            if let serial = config.customSerialNumber, !serial.isEmpty { $0.serialNumber = serial }''',
      '''            $0.serialNumber = (config.customSerialNumber?.isEmpty == false) ? config.customSerialNumber! : "C02000000000"'''),
+    # -22410: device ID must be the exact lowercase string provisioning used.
+    ('''    public func makeRequestHeaders() -> AnisetteRequestHeaders {
+        let config = loadConfig()''',
+     '''    public func makeRequestHeaders() -> AnisetteRequestHeaders {
+        let config = loadConfig()
+        let patchedDeviceID = resolveDeviceIdentifier().uuidString.lowercased()'''),
+    ('''            if let customDev = config.customDeviceID, !customDev.isEmpty { $0.deviceID = customDev }''',
+     '''            $0.deviceID = patchedDeviceID'''),
+    ('''        anisetteIdentifier = generated.uuidString''',
+     '''        anisetteIdentifier = generated.uuidString.lowercased()'''),
 ])
 
 # 3. Auto-retry with fresh identity on refusal
@@ -82,13 +101,14 @@ new_signin = '''    private func signIn(appleID: String, password: String) async
         let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
 
         // Patched: Apple refuses most new anisette identities since
-        // 25 Dec 2026 (-20970/-29004/-332000) before checking the
+        // 25 Dec 2026 (-20970/-29004/-332000/-22410) before checking the
         // password. Retry with a fresh identity, rotating servers.
         // Any other error (wrong password, lockout, 2FA, cancel)
         // stops immediately.
         var lastError: Error?
         for attempt in 1...20 {
             if self.isCancelled { throw OperationError.cancelled }
+            self.setProgress(Int64(attempt))
             if attempt > 1 {
                 AnisetteConfigManager.shared.anisetteIdentifier = nil
                 AnisetteConfigManager.shared.anisetteAdiBlob = nil
@@ -126,7 +146,7 @@ new_return = '''                AuthManager.shared.currentAppleID = appleID
                 return (account, session)
             } catch let error as ServerError {
                 guard case .underlyingError(let code, _) = error,
-                      [-20970, -29004, -332000].contains(code) else { throw error }
+                      [-20970, -29004, -332000, -22410].contains(code) else { throw error }
                 lastError = error
             }
         }
