@@ -40,3 +40,5 @@ audited patch.
 
 Never install "fixed" IPAs from random websites. This one is built from
 pinned official source; check the attached diff and SHA256.
+
+Build retriggered 29 Dec 2026 after runner-capacity cancellation.
