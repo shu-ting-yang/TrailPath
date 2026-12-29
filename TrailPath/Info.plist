@@ -13,6 +13,10 @@
 <key>LSRequiresIPhoneOS</key><true/>
 <key>NSHealthShareUsageDescription</key><string>Read your logged menstrual flow and workouts to personalize training and recovery.</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>Read and update the training events you choose to sync, including changes you make in Google Calendar.</string>
-<key>UILaunchScreen</key><dict/>
+<key>UILaunchScreen</key><dict>
+<key>UIColorName</key><string>LaunchBackground</string>
+<key>UIImageName</key><string>LaunchMark</string>
+<key>UIImageRespectsSafeAreaInsets</key><true/>
+</dict>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 </dict></plist>
