@@ -155,3 +155,28 @@ new_return = '''                AuthManager.shared.currentAppleID = appleID
 patch(root / "SideStore/Core/Operations/StandaloneOperations/SignInOperation.swift",
       [(old_signin, new_signin), (old_tail, new_tail), (old_return, new_return)])
 print("all patches applied")
+
+# 4. HealthKit on free teams: SideSign classifies HealthKit as
+# paid-only, so free signing strips/blocks it ("missing
+# com.apple.developer.healthkit entitlement"). Xcode personal teams
+# CAN provision HealthKit, so allow it for free teams and map the
+# entitlement to its App ID feature so Apple provisions it.
+patch(root / "Dependencies/SideSign/Sources/Models/Entitlement.swift", [
+    ("""    static let freeEntitlements: Set<Entitlement> = [
+        .appGroups,""",
+     """    static let freeEntitlements: Set<Entitlement> = [
+        .healthKit,
+        .appGroups,"""),
+])
+patch(root / "Dependencies/SideSign/Sources/Models/Feature.swift", [
+    ("        case .inAppPurchase:                   self = .inAppPurchase",
+     "        case .inAppPurchase:                   self = .inAppPurchase\n        case .healthKit:                       self = .healthKit"),
+    ('    static let inAppPurchase: Feature                   = "inAppPurchase"',
+     '    static let inAppPurchase: Feature                   = "inAppPurchase"\n    static let healthKit: Feature                       = "HK421J6T7P"'),
+    ("""    static let freeFeatures: Set<Feature> = [
+        .appGroups,""",
+     """    static let freeFeatures: Set<Feature> = [
+        .healthKit,
+        .appGroups,"""),
+])
+print("healthkit free-team patch applied")
