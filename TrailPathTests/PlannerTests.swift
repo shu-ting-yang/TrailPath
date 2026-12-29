@@ -94,4 +94,15 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(decoded.targetStones, 10)
         XCTAssertTrue(decoded.stoneRecords.isEmpty)
     }
+
+    func testGoalProgressAndPathway() {
+        var state = PlanState()
+        state.anchor = Days.date("2027-01-04")
+        state.races = [Race(name: "Paris Marathon", kind: .marathon,
+                            start: Days.date("2027-04-04"), end: Days.date("2027-04-04"))]
+        let mid = Planner.goalProgress(state.races[0], state, today: Days.date("2027-02-15"))
+        XCTAssertTrue(mid.fraction > 0.3 && mid.fraction < 0.6)
+        XCTAssertEqual(mid.phaseLabel, "Build")
+        XCTAssertEqual(Planner.pathwayStatus(.ultra50, state), "Unscheduled")
+    }
 }

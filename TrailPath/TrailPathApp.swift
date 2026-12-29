@@ -271,8 +271,8 @@ struct ScheduleView:View {
     @State private var offset=0; @State private var edit:Session?; @State private var pause=false
     var body:some View { NavigationStack { List {
         Section { HStack { Button {offset-=1} label:{Image(systemName:"chevron.left")}.buttonStyle(.borderless); Spacer(); Text(Days.add(Days.monday(m.today),offset*7).formatted(.dateTime.day().month().year())).font(.headline); Spacer(); Button {offset+=1} label:{Image(systemName:"chevron.right")}.buttonStyle(.borderless) }; let rows=m.rows(Days.add(Days.monday(m.today),offset*7),7); Text("\(rows.filter{$0.sport.foot}.reduce(0){$0+$1.minutes}) min on feet · ↑\(rows.compactMap(\.verticalGain).reduce(0,+)) m · ↓\(rows.compactMap(\.verticalLoss).reduce(0,+)) m planned").font(.subheadline).foregroundStyle(.secondary); ForEach(rows) { r in Button {edit=r} label:{SessionLine(row:r)}.buttonStyle(.plain).disabled(r.fixed || (r.sport == .rest && ["Recovery","Pause","Post-event recovery"].contains(r.phase))) }; if rows.isEmpty { Text("No sessions") } }
-        Section("Schedule tools") { Button("Pause for travel / rest") {pause=true}; Button("Return to this week") {offset=0}; Button("Sync calendar (42 days)") {m.syncCalendar()}.disabled(m.state.calendarID.isEmpty || m.busy); Text("Moving a workout may conflict with another. Never stack missed sessions; shorten or skip instead. Calendar edits are imported on refresh.").font(.footnote).foregroundStyle(.secondary) }
-        Section("Travel / recovery blocks") { ForEach(m.state.pauses) { p in VStack(alignment:.leading) {Text(p.label);Text("\(p.start.formatted(date:.abbreviated,time:.omitted)) – \(p.end.formatted(date:.abbreviated,time:.omitted))").font(.caption)} }.onDelete { m.state.pauses.remove(atOffsets:$0) } }
+        Section { DisclosureGroup("Schedule tools") { Button("Pause for travel / rest") {pause=true}; Button("Return to this week") {offset=0}; Button("Sync calendar (42 days)") {m.syncCalendar()}.disabled(m.state.calendarID.isEmpty || m.busy); Text("Moving a workout may conflict with another. Never stack missed sessions; shorten or skip instead. Calendar edits are imported on refresh.").font(.footnote).foregroundStyle(.secondary) } }
+        if !m.state.pauses.isEmpty { Section("Travel / recovery blocks") { ForEach(m.state.pauses) { p in VStack(alignment:.leading) {Text(p.label);Text("\(p.start.formatted(date:.abbreviated,time:.omitted)) – \(p.end.formatted(date:.abbreviated,time:.omitted))").font(.caption)} }.onDelete { m.state.pauses.remove(atOffsets:$0) } } }
     }.navigationTitle("Training plan").sheet(item:$edit){EditView(row:$0)}.sheet(isPresented:$pause){PauseView()} } }
 }
 struct EditView:View {
@@ -284,31 +284,108 @@ struct EditView:View {
 }
 struct PauseView:View { @EnvironmentObject var m:Model; @Environment(\.dismiss) var dismiss; @State var start=Days.day(Date()); @State var end=Days.add(Date(),6); @State var label="Overseas travel"; var body:some View { NavigationStack { Form { TextField("Reason (private)",text:$label);DatePicker("Start",selection:$start,displayedComponents:.date);DatePicker("End (inclusive)",selection:$end,in:Days.day(start)...,displayedComponents:.date);Text("The app removes workouts inside the block, preserves race dates and reduces the following week's load. It will not squeeze missed workouts into later days.") }.navigationTitle("Pause training").toolbar { ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}};ToolbarItem(placement:.confirmationAction){Button("Save"){m.state.pauses.append(Pause(start:Days.day(start),end:Days.day(end),label:label));dismiss()}.disabled(end<start)} } } } }
 struct GoalsView:View {
-    @EnvironmentObject var m:Model; @State private var show=false; @State private var selection:Race?; @State private var addStone=false
-    var body:some View { NavigationStack { List { Section("Your events") { ForEach(m.state.races.sorted{$0.start<$1.start}){r in Button{selection=r}label:{VStack(alignment:.leading,spacing:4){Text(r.name).font(.headline);Text("\(r.start.formatted(date:.abbreviated,time:.omitted))\(r.end==r.start ? "" : " – \(r.end.formatted(date:.abbreviated,time:.omitted))")").font(.subheadline).foregroundStyle(.secondary);Text(r.completed ? "Completed" : r.kind.rawValue).font(.caption).foregroundStyle(.secondary)}}.buttonStyle(.plain) };Button("Add race / hike") {show=true} }
-        Section("Long-term pathway") { ForEach([RaceKind.ultra50,.ultra100,.ultra100M]) { k in HStack { VStack(alignment:.leading){Text(k.rawValue).font(.headline);Text("At least \(k.minimumBuild) build weeks; readiness dependent").font(.caption).foregroundStyle(.secondary)}; Spacer(); Text(m.state.races.contains{$0.kind==k && $0.completed} ? "Done" : m.state.races.contains{$0.kind==k} ? "Planned" : "Unscheduled").font(.caption) } } }
+    @EnvironmentObject var m:Model; @State private var show=false; @State private var selection:Race?; @State private var addStone=false; @State private var presetKind:RaceKind?
+    var body:some View { NavigationStack { List {
+        Section("Your events") {
+            ForEach(m.state.races.sorted{$0.start<$1.start}){r in
+                Button{selection=r}label:{VStack(alignment:.leading,spacing:5){
+                    HStack{Text(r.name).font(.headline);Spacer();Text(r.completed ? "Completed" : r.kind.rawValue).font(.caption).foregroundStyle(.secondary)}
+                    Text("\(r.start.formatted(date:.abbreviated,time:.omitted))\(r.end==r.start ? "" : " – \(r.end.formatted(date:.abbreviated,time:.omitted))")").font(.subheadline).foregroundStyle(.secondary)
+                    GoalProgressLine(race:r)
+                }}.buttonStyle(.plain)
+            }
+            Button("Add race / hike") {show=true}
+        }
+        Section {
+            ForEach([RaceKind.ultra50,.ultra100,.ultra100M]) { k in
+                NavigationLink { PathwayDetail(kind:k) } label: {
+                    HStack { VStack(alignment:.leading,spacing:2){Text(k.rawValue).font(.headline);Text(pathwaySubtitle(k)).font(.caption).foregroundStyle(.secondary)}; Spacer(); Text(Planner.pathwayStatus(k,m.state)).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+        } header: { Text("Long-term pathway") } footer: { Text("Tap a stage to see what it means and what it needs. Stages unlock in order: finish and recover from one before the next build is prescribed.") }
         Section("Running Stones & lottery") {
-            HStack { Text("Banked"); Spacer(); Text("\(Planner.bankedStones(m.state))") }
+            HStack { Text("Projected bank"); Spacer(); Text("\(Planner.projectedStones(m.state,today:m.today)) / \(m.state.targetStones) target") }
             HStack { Text("Fresh (earned <24 months)"); Spacer(); Text("\(Planner.freshStones(m.state,at:m.today))") }
-            HStack { Text("Projected with planned races"); Spacer(); Text("\(Planner.projectedStones(m.state,today:m.today)) / \(m.state.targetStones) target") }
-            HStack { Text("Mobility boost (+30%)"); Spacer(); Text(m.state.mobilityBoost ? "On" : "Off").foregroundStyle(.secondary) }
-            ForEach(m.state.stoneRecords.sorted{$0.date>$1.date}) { r in VStack(alignment:.leading,spacing:2) { Text("\(r.eventName) — \(r.stones) stone\(r.stones==1 ? "" : "s")\(r.isMajor ? " (Major)" : "")").font(.subheadline); Text("\(r.category.rawValue) · \(r.date.formatted(date:.abbreviated,time:.omitted))").font(.caption).foregroundStyle(.secondary) } }.onDelete { offsets in let sorted=m.state.stoneRecords.sorted{$0.date>$1.date}; let ids=offsets.map{sorted[$0].id}; m.state.stoneRecords.removeAll{ ids.contains($0.id) } }
-            Button("Add stone record") { addStone=true }
-            Text("Entry to an OCC/CCC/UTMB Final needs at least one stone earned within 24 months plus a valid UTMB Index (OCC 20K+, CCC 50K+, UTMB 100K+). Each stone is an extra lottery chance; a Major finish earns double; a successful draw resets the bank.").font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup("Records & how entry works") {
+                HStack { Text("Banked"); Spacer(); Text("\(Planner.bankedStones(m.state))") }
+                HStack { Text("Mobility boost (+30%)"); Spacer(); Text(m.state.mobilityBoost ? "On" : "Off").foregroundStyle(.secondary) }
+                ForEach(m.state.stoneRecords.sorted{$0.date>$1.date}) { r in VStack(alignment:.leading,spacing:2) { Text("\(r.eventName) — \(r.stones) stone\(r.stones==1 ? "" : "s")\(r.isMajor ? " (Major)" : "")").font(.subheadline); Text("\(r.category.rawValue) · \(r.date.formatted(date:.abbreviated,time:.omitted))").font(.caption).foregroundStyle(.secondary) } }.onDelete { offsets in let sorted=m.state.stoneRecords.sorted{$0.date>$1.date}; let ids=offsets.map{sorted[$0].id}; m.state.stoneRecords.removeAll{ ids.contains($0.id) } }
+                Button("Add stone record") { addStone=true }
+                Text("Entry to an OCC/CCC/UTMB Final needs at least one stone earned within 24 months plus a valid UTMB Index (OCC 20K+, CCC 50K+, UTMB 100K+). Each stone is an extra lottery chance; a Major finish earns double; a successful draw resets the bank.").font(.caption).foregroundStyle(.secondary)
+            }
         }
         let warnings=Planner.warnings(m.state,today:m.today); if !warnings.isEmpty { Section("Readiness checks") { ForEach(warnings,id:\.self){Text($0).font(.subheadline)} } }
-        Section("Training approach") { Text("Easy aerobic volume, strength, gradual uphill and downhill adaptation, recovery weeks, tapering and fueling practice. Advance only after recovery and consistent training. No automatic race booking.") }
-    }.navigationTitle("Race goals").sheet(isPresented:$show){RaceEditor(race:nil)}.sheet(item:$selection){RaceEditor(race:$0)}.sheet(isPresented:$addStone){StoneEditor()} } }
+    }.navigationTitle("Race goals").sheet(isPresented:$show){RaceEditor(race:nil)}.sheet(item:$selection){RaceEditor(race:$0)}.sheet(item:$presetKind){k in RaceEditor(race:nil,presetKind:k)}.sheet(isPresented:$addStone){StoneEditor()} } }
+    func pathwaySubtitle(_ k:RaceKind)->String {
+        switch k {
+        case .ultra50: return "e.g. UTMB OCC · at least \(k.minimumBuild) build weeks"
+        case .ultra100: return "e.g. UTMB CCC · at least \(k.minimumBuild) build weeks"
+        case .ultra100M: return "e.g. UTMB 170K · at least \(k.minimumBuild) build weeks"
+        default: return "At least \(k.minimumBuild) build weeks"
+        }
+    }
+}
+// One simple progress line per event: a bar for time through the build,
+// plus sessions done/matched so far. No invented readiness score.
+struct GoalProgressLine:View {
+    @EnvironmentObject var m:Model; let race:Race
+    var body:some View {
+        let g=Planner.goalProgress(race,m.state,today:m.today)
+        VStack(alignment:.leading,spacing:3) {
+            ProgressView(value:g.fraction).tint(.teal)
+            Text(progressText(g)).font(.caption).foregroundStyle(.secondary)
+        }.accessibilityElement(children:.ignore).accessibilityLabel("\(race.name): \(progressText(g))")
+    }
+    func progressText(_ g:Planner.GoalProgress)->String {
+        if race.completed { return "Completed" }
+        var parts=["\(g.phaseLabel)"]
+        if g.weeksRemaining>0 { parts.append("\(g.weeksRemaining) week\(g.weeksRemaining==1 ? "" : "s") to go") }
+        if g.phaseLabel=="Build" || g.phaseLabel=="Taper" { parts.append("build week \(g.buildWeek) of \(g.totalBuildWeeks)") }
+        if g.sessionsSoFar>0 { parts.append("sessions done/matched \(g.sessionsDone)/\(g.sessionsSoFar) so far") }
+        return parts.joined(separator:" · ")
+    }
+}
+struct PathwayDetail:View {
+    @EnvironmentObject var m:Model; let kind:RaceKind; @State private var adding=false
+    var planned:Race? { m.state.races.filter{$0.kind==kind}.sorted{$0.start<$1.start}.first }
+    var body:some View { List {
+        Section { Text(explanation).font(.body) }
+        Section("What it needs") {
+            LabeledContent("Minimum build",value:"\(kind.minimumBuild) weeks")
+            LabeledContent("Taper / recovery",value:"\(kind.taper) / \(kind.recovery) days")
+            if let pre=kind.prerequisite { LabeledContent("Before this",value:"Finish & recover from a \(pre.rawValue)") }
+            if let idx=kind.requiredIndex { LabeledContent("UTMB Index needed",value:"\(idx.rawValue) or higher, <24 months old") }
+            LabeledContent("Running Stones",value:"At least 1 earned <24 months before entry")
+            LabeledContent("Peak week (planned)",value:"\(kind.peak/60)h\(kind.peak%60==0 ? "" : " \(kind.peak%60)m") on feet · ↑\(kind.verticalPeak) m")
+        }
+        Section("Your status") {
+            if let r=planned {
+                Text(r.completed ? "\(r.name) — completed \(r.end.formatted(date:.abbreviated,time:.omitted))" : "\(r.name) — \(r.start.formatted(date:.abbreviated,time:.omitted))")
+                if !r.completed { GoalProgressLine(race:r) }
+            } else {
+                Text("No \(kind.rawValue) event registered yet. The pathway is a ladder, not a booking: add an event only when you have entered (or firmly plan to enter) one, and the planner will build toward it.")
+                Button("Add a \(kind.rawValue) event") { adding=true }
+            }
+        }
+    }.navigationTitle(kind.rawValue).sheet(isPresented:$adding){RaceEditor(race:nil,presetKind:kind)} }
+    var explanation:String {
+        switch kind {
+        case .ultra50: return "The first ultra stage — for example UTMB OCC (about 60 km, 3,500 m+). It proves back-to-back long days, downhill durability and fuelling at 70-90 g/hour before longer races are prescribed."
+        case .ultra100: return "The second stage — for example UTMB CCC (about 100 km). The planner only prescribes a full 100K build after a completed, recovered 50K; until then training is held at the 50K stage."
+        case .ultra100M: return "The final stage — for example UTMB (about 170 km). It needs a completed 100K first, a 100K UTMB Index, and a rebuilt stone bank, because a successful lottery draw resets the bank."
+        default: return "A long-term stage. Finish and recover from the previous stage before building for this one."
+        }
+    }
 }
 struct RaceEditor:View { @EnvironmentObject var m:Model; @Environment(\.dismiss) var dismiss; let race:Race?; @State var name:String; @State var kind:RaceKind; @State var start:Date; @State var end:Date; @State var completed:Bool
     @State var distanceKm:String; @State var elevationGain:String; @State var elevationLoss:String
     @State var category:String; @State var stones:String; @State var isMajor:Bool
-    init(race:Race?) { self.race=race;_name=State(initialValue:race?.name ?? "");_kind=State(initialValue:race?.kind ?? .ultra50);_start=State(initialValue:race?.start ?? Days.add(Date(),120));_end=State(initialValue:race?.end ?? Days.add(Date(),120));_completed=State(initialValue:race?.completed ?? false)
+    init(race:Race?,presetKind:RaceKind?=nil) { self.race=race;_name=State(initialValue:race?.name ?? "");_kind=State(initialValue:race?.kind ?? presetKind ?? .ultra50);_start=State(initialValue:race?.start ?? Days.add(Date(),120));_end=State(initialValue:race?.end ?? Days.add(Date(),120));_completed=State(initialValue:race?.completed ?? false)
         _distanceKm=State(initialValue:race?.distanceKm.map{String($0)} ?? "");_elevationGain=State(initialValue:race?.elevationGain.map{String($0)} ?? "");_elevationLoss=State(initialValue:race?.elevationLoss.map{String($0)} ?? "")
         _category=State(initialValue:race?.utmbCategory?.rawValue ?? "None");_stones=State(initialValue:race?.stonesAwarded.map{String($0)} ?? "");_isMajor=State(initialValue:race?.isMajor ?? false) }
     var body:some View { NavigationStack { Form { TextField("Event name",text:$name);Picker("Distance / type",selection:$kind){ForEach(RaceKind.allCases){Text($0.rawValue).tag($0)}};DatePicker("Date",selection:$start,displayedComponents:.date);if kind == .hike {DatePicker("End",selection:$end,in:Days.day(start)...,displayedComponents:.date)};Toggle("Completed and recovered",isOn:$completed).disabled(start>m.today);
-        Section("Race demand (optional)") { TextField("Distance km",text:$distanceKm).keyboardType(.decimalPad); TextField("Elevation gain m",text:$elevationGain).keyboardType(.numberPad); TextField("Elevation loss m",text:$elevationLoss).keyboardType(.numberPad); Text("Known climb sets the peak weekly vertical budget at about 75% of race gain. OCC is about 60 km with 3,500 m+.").font(.caption).foregroundStyle(.secondary) }
-        Section("UTMB entry (optional)") { Picker("UTMB category",selection:$category){Text("None").tag("None");ForEach(UTMBCategory.allCases){Text($0.rawValue).tag($0.rawValue)}}; TextField("Stones if finished",text:$stones).keyboardType(.numberPad); Toggle("Major (double stones)",isOn:$isMajor); Text("Planned stones project the lottery bank; add a stone record in Goals after finishing. Non-Series races earn no stones.").font(.caption).foregroundStyle(.secondary) }; if let race {Button("Remove event",role:.destructive){m.state.races.removeAll{$0.id==race.id};dismiss()}};Text("Changing an event regenerates the surrounding build, taper and recovery. Existing manual session edits are retained unless protected by recovery.").font(.footnote) }.navigationTitle(race==nil ? "Add goal" : "Edit goal").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}};ToolbarItem(placement:.confirmationAction){Button("Save"){var r=Race(id:race?.id ?? UUID(),name:name,kind:kind,start:Days.day(start),end:kind == .hike ? Days.day(end) : Days.day(start),completed:completed && start<=m.today); r.distanceKm=Double(distanceKm); r.elevationGain=Int(elevationGain); r.elevationLoss=Int(elevationLoss); r.utmbCategory=UTMBCategory(rawValue:category); r.stonesAwarded=Int(stones); r.isMajor=isMajor;m.state.races.removeAll{$0.id==r.id};m.state.races.append(r);dismiss()}.disabled(name.isEmpty || (kind == .hike && end<start))}} } }
+        DisclosureGroup("Race demand (optional)") { TextField("Distance km",text:$distanceKm).keyboardType(.decimalPad); TextField("Elevation gain m",text:$elevationGain).keyboardType(.numberPad); TextField("Elevation loss m",text:$elevationLoss).keyboardType(.numberPad); Text("Known climb sets the peak weekly vertical budget at about 75% of race gain. OCC is about 60 km with 3,500 m+.").font(.caption).foregroundStyle(.secondary) }
+        DisclosureGroup("UTMB entry (optional)") { Picker("UTMB category",selection:$category){Text("None").tag("None");ForEach(UTMBCategory.allCases){Text($0.rawValue).tag($0.rawValue)}}; TextField("Stones if finished",text:$stones).keyboardType(.numberPad); Toggle("Major (double stones)",isOn:$isMajor); Text("Planned stones project the lottery bank; add a stone record in Goals after finishing. Non-Series races earn no stones.").font(.caption).foregroundStyle(.secondary) }; if let race {Button("Remove event",role:.destructive){m.state.races.removeAll{$0.id==race.id};dismiss()}};Text("Changing an event regenerates the surrounding build, taper and recovery. Existing manual session edits are retained unless protected by recovery.").font(.footnote) }.navigationTitle(race==nil ? "Add goal" : "Edit goal").toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}};ToolbarItem(placement:.confirmationAction){Button("Save"){var r=Race(id:race?.id ?? UUID(),name:name,kind:kind,start:Days.day(start),end:kind == .hike ? Days.day(end) : Days.day(start),completed:completed && start<=m.today); r.distanceKm=Double(distanceKm); r.elevationGain=Int(elevationGain); r.elevationLoss=Int(elevationLoss); r.utmbCategory=UTMBCategory(rawValue:category); r.stonesAwarded=Int(stones); r.isMajor=isMajor;m.state.races.removeAll{$0.id==r.id};m.state.races.append(r);dismiss()}.disabled(name.isEmpty || (kind == .hike && end<start))}} } }
 }
 struct LogView: View {
     @EnvironmentObject var m: Model
@@ -328,6 +405,7 @@ struct LogView: View {
             Text("Missing workouts or fields are not proof of inactivity. Matching means a compatible activity on the same day, not full completion.").font(.caption).foregroundStyle(.secondary)
         }
         Section("Apple Health import") {
+            DisclosureGroup("Import details") {
             Text(m.status).font(.caption).foregroundStyle(.secondary)
             if m.state.activities.isEmpty { Text("No workouts returned. Check Suunto → Save to Apple Health and Health permissions.") }
             else {
@@ -335,6 +413,7 @@ struct LogView: View {
                 Text("\(all.count) workouts in the last 180 days · \(all.filter{$0.hr != nil}.count) with average HR").font(.caption)
                 Text("Latest: \(all[0].start.formatted(date:.abbreviated,time:.shortened))").font(.caption)
                 Text("HR may be sparse or wrong at source. It is not used to increase training load. Elevation and distance are reported only when supplied.").font(.caption).foregroundStyle(.secondary)
+            }
             }
             Button("Refresh Apple Health") { Task { await m.refresh() } }.disabled(m.busy || !m.healthEnabled)
         }
@@ -361,15 +440,15 @@ struct SettingsView:View {
         Section("Connections") { Button(m.healthEnabled ? "Refresh Apple Health data" : "Connect Apple Health") {Task{await m.connectHealth()}};if m.healthEnabled{Button("Stop importing and clear local Health data",role:.destructive){m.removeHealth()}.disabled(m.busy)};Button("Allow calendar access") {Task{await m.connectCalendar()}};if !m.calendarChoices.isEmpty {Picker("Training calendar",selection:Binding(get:{m.state.calendarID},set:{m.setCalendar($0)})){Text("None").tag("");ForEach(m.calendarChoices,id:\.calendarIdentifier){c in Text("\(c.title) · \(c.source.title)").tag(c.calendarIdentifier)}}};Button("Refresh all sources"){Task{await m.refresh()}}.disabled(m.busy);Button("Sync calendar (publish / pull)"){m.syncCalendar()}.disabled(m.busy || m.state.calendarID.isEmpty);Toggle("Automatically publish changes",isOn:$m.autoPublish).disabled(m.state.calendarID.isEmpty);Text(m.status).font(.footnote).foregroundStyle(.secondary) }
         Section("Starting training load") { Stepper("Initial time on feet: \(m.state.baseline) min/week",value:$m.state.baseline,in:40...600,step:10);Toggle("Use imported history for planning",isOn:$m.state.activityHistoryConfirmed).disabled(m.state.activities.isEmpty);Text("Compare the last four weeks with Suunto before enabling. Missing workouts can distort the training baseline. Future targets are estimates, not fitness clearance.").font(.caption) }
         Section("Recovery preferences — private") { Stepper("Rest days from period start: \(m.state.restDays)",value:$m.state.restDays,in:0...10);DatePicker("Add logged or expected start",selection:$manualStart,displayedComponents:.date);Button("Add rest block") {if !m.state.manualPeriods.contains(Days.day(manualStart)){m.state.manualPeriods.append(Days.day(manualStart))}};ForEach(m.state.manualPeriods,id:\.self){ d in Text(d.formatted(date:.abbreviated,time:.omitted)) }.onDelete{m.state.manualPeriods.remove(atOffsets:$0)};Text("HealthKit provides logged flow, not Apple's cycle forecasts. Expected dates are manual, optional, and never written to your calendar. The calendar shows only Rest.").font(.caption);Toggle("Pain / recovery hold",isOn:$m.state.painHold) }
-        Section("UTMB readiness") {
+        Section { DisclosureGroup("UTMB readiness") {
             Stepper("Target stone bank: \(m.state.targetStones)",value:$m.state.targetStones,in:1...30)
             Toggle("Low-carbon travel mobility boost",isOn:$m.state.mobilityBoost)
             Toggle("Ferritin checked",isOn:Binding(get:{m.state.ferritinChecked != nil},set:{m.state.ferritinChecked=$0 ? m.today : nil}))
             if m.state.ferritinChecked != nil { DatePicker("Ferritin check date",selection:Binding(get:{m.state.ferritinChecked ?? m.today},set:{m.state.ferritinChecked=Days.day($0)}),displayedComponents:.date) }
             Text("The planner prompts a ferritin check every six months during an ultra build and never prescribes iron, weight loss, or an energy deficit.").font(.caption).foregroundStyle(.secondary)
-        }
+        } }
         Section("Cloud plan sync") { SyncSettings() }
-        Section("Privacy") { Text("Health activities and period starts stay on this device. If you set up cloud sync, plan fields (races, pauses, edits, baseline, recovery preferences) are stored in your own Cloudflare account, protected by your sync token. Calendar sync writes generic workout titles only, not menstrual data. This is a training aid, not medical advice.").font(.footnote) }
+        Section { DisclosureGroup("Privacy") { Text("Health activities and period starts stay on this device. If you set up cloud sync, plan fields (races, pauses, edits, baseline, recovery preferences) are stored in your own Cloudflare account, protected by your sync token. Calendar sync writes generic workout titles only, not menstrual data. This is a training aid, not medical advice.").font(.footnote) } }
     }.navigationTitle("Settings") } }
 }
 
