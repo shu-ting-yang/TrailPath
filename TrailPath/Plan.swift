@@ -124,6 +124,7 @@ struct Race: Codable, Identifiable, Equatable {
         return distanceKm + Double(elevationGain ?? 0) / 100
     }
     static func defaults() -> [Race] { [
+        Race(name:"Cambridge Half",kind:.half,start:Days.date("2027-03-14"),end:Days.date("2027-03-14")),
         Race(name:"Paris Marathon",kind:.marathon,start:Days.date("2027-04-04"),end:Days.date("2027-04-04")),
         Race(name:"Eryri 25K",kind:.trail25,start:Days.date("2027-05-16"),end:Days.date("2027-05-16")),
         Race(name:"Tour du Mont Blanc",kind:.hike,start:Days.date("2027-08-26"),end:Days.date("2027-09-06")) ] }
