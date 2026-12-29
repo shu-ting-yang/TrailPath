@@ -51,4 +51,19 @@ check(Days.allDaySpan(start:restDay,end:Days.allDayEnd(restDay))==1,"EventKit al
 check(Days.allDaySpan(start:restDay,end:Days.add(restDay,1))==1,"Google exclusive all-day end reads back as one day")
 check(Days.allDaySpan(start:restDay,end:Days.allDayEnd(Days.add(restDay,1)))==2 && Days.allDaySpan(start:restDay,end:Days.add(restDay,2))==2,"pre-fix two-day Rest event is detected under either convention")
 let legacy=try JSONDecoder().decode(PublishedEvent.self,from:Data(#"{"date":0,"title":"Rest","minutes":0,"allDay":true}"#.utf8));check(legacy.days==nil,"published state saved before span tracking still decodes")
+
+// Cloud sync payload
+var cs=PlanState(); cs.baseline=200; cs.painHold=true; cs.calendarID="device-cal"; cs.activities=[a]; cs.periodStarts=[today]
+let cloud=CloudPlan(cs)
+var other=PlanState(); other.calendarID="other-cal"; other.activities=[missing]
+let applied=cloud.applied(to:other)
+check(applied.baseline==200 && applied.painHold,"cloud plan applies plan fields")
+check(applied.calendarID=="other-cal" && applied.activities==[missing],"cloud plan preserves device-local fields")
+let docData=try JSONEncoder().encode(SyncDocument(version:3,updatedAt:"2026-12-29T10:00:00Z",state:cloud))
+check((try! JSONDecoder().decode(SyncDocument.self,from:docData)).state==cloud,"sync document round trip")
+check(syncDecision(localVersion:0,dirty:false,remote:SyncDocument(version:0,updatedAt:nil,state:nil)) == .uploadFirst,"empty cloud uploads this phone first")
+check(syncDecision(localVersion:2,dirty:false,remote:SyncDocument(version:3,updatedAt:nil,state:cloud)) == .download,"newer cloud downloads when local clean")
+check(syncDecision(localVersion:2,dirty:true,remote:SyncDocument(version:3,updatedAt:nil,state:cloud)) == .conflict,"newer cloud plus local edits conflicts, never overwrites")
+check(syncDecision(localVersion:2,dirty:true,remote:SyncDocument(version:2,updatedAt:nil,state:cloud)) == .push,"local edits push when cloud unchanged")
+check(syncDecision(localVersion:2,dirty:false,remote:SyncDocument(version:2,updatedAt:nil,state:cloud)) == .inSync,"same version and clean is in sync")
 print("\n\(n) checks passed.")

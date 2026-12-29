@@ -187,3 +187,34 @@ enum Planner {
         return records.filter { r in Days.key(r.start)==Days.key(a.date) && (r.sport == a.sport || ([Sport.run,.trail,.hike].contains(r.sport) && [Sport.run,.trail,.hike].contains(a.sport))) }
     }
 }
+
+// MARK: - Cloud plan sync payload
+// Only plan-defining fields sync. Device-local data stays on the phone:
+// imported Health activities and period starts (re-imported from Apple Health),
+// and the calendar ID / published-event bookkeeping (specific to this device's calendar).
+struct CloudPlan: Codable, Equatable {
+    var races: [Race]; var pauses: [Pause]; var manualPeriods: [Date]; var restDays: Int
+    var baseline: Int; var anchor: Date; var edits: [String:Edit]; var done: Set<String>; var painHold: Bool
+    init(_ s: PlanState) {
+        races=s.races; pauses=s.pauses; manualPeriods=s.manualPeriods; restDays=s.restDays
+        baseline=s.baseline; anchor=s.anchor; edits=s.edits; done=s.done; painHold=s.painHold
+    }
+    // Apply onto local state, preserving device-local fields.
+    func applied(to s: PlanState) -> PlanState {
+        var out=s; out.races=races; out.pauses=pauses; out.manualPeriods=manualPeriods; out.restDays=restDays
+        out.baseline=baseline; out.anchor=anchor; out.edits=edits; out.done=done; out.painHold=painHold
+        return out
+    }
+}
+struct SyncDocument: Codable, Equatable { var version: Int; var updatedAt: String?; var state: CloudPlan? }
+struct SyncUpload: Codable, Equatable { var baseVersion: Int; var state: CloudPlan }
+enum SyncDecision: Equatable { case uploadFirst, download, push, inSync, conflict }
+// Decide what to do after fetching the cloud document.
+// localVersion is the cloud version this device last synced with (0 = never).
+// dirty means plan fields changed locally since then.
+func syncDecision(localVersion: Int, dirty: Bool, remote: SyncDocument) -> SyncDecision {
+    if remote.state == nil { return .uploadFirst }            // empty cloud: first migration uploads this phone
+    if remote.version == localVersion { return dirty ? .push : .inSync }
+    if remote.version > localVersion { return dirty ? .conflict : .download }
+    return .conflict                                            // cloud went backwards (e.g. reset): never auto-overwrite
+}
