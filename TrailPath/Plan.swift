@@ -25,12 +25,14 @@ enum Days {
 }
 
 enum RaceKind: String, Codable, CaseIterable, Identifiable {
-    case marathon = "Road marathon", trail25 = "25K trail", hike = "Multi-day hike", ultra50 = "50K", ultra100 = "100K", ultra100M = "100 miles"
+    case half = "Half marathon", marathon = "Road marathon", trail25 = "25K trail", hike = "Multi-day hike", ultra50 = "50K", ultra100 = "100K", ultra100M = "100 miles"
     var id: String { rawValue }
-    var taper: Int { switch self { case .marathon: 14; case .trail25: 7; case .hike: 7; case .ultra50: 14; case .ultra100: 21; case .ultra100M: 21 } }
-    var recovery: Int { switch self { case .marathon: 14; case .trail25: 7; case .hike: 10; case .ultra50: 14; case .ultra100: 21; case .ultra100M: 28 } }
-    var minimumBuild: Int { switch self { case .marathon: 12; case .trail25: 4; case .hike: 8; case .ultra50: 16; case .ultra100: 20; case .ultra100M: 24 } }
-    var peak: Int { switch self { case .marathon: 300; case .trail25: 280; case .hike: 280; case .ultra50: 360; case .ultra100: 480; case .ultra100M: 600 } }
+    // Unknown future kinds decode as marathon rather than failing the whole plan/sync payload.
+    init(from decoder: Decoder) throws { let raw=try decoder.singleValueContainer().decode(String.self); self=RaceKind(rawValue:raw) ?? .marathon }
+    var taper: Int { switch self { case .half: 5; case .marathon: 14; case .trail25: 7; case .hike: 7; case .ultra50: 14; case .ultra100: 21; case .ultra100M: 21 } }
+    var recovery: Int { switch self { case .half: 5; case .marathon: 14; case .trail25: 7; case .hike: 10; case .ultra50: 14; case .ultra100: 21; case .ultra100M: 28 } }
+    var minimumBuild: Int { switch self { case .half: 6; case .marathon: 12; case .trail25: 4; case .hike: 8; case .ultra50: 16; case .ultra100: 20; case .ultra100M: 24 } }
+    var peak: Int { switch self { case .half: 240; case .marathon: 300; case .trail25: 280; case .hike: 280; case .ultra50: 360; case .ultra100: 480; case .ultra100M: 600 } }
     var prerequisite: RaceKind? { switch self { case .ultra100: .ultra50; case .ultra100M: .ultra100; default: nil } }
 }
 struct Race: Codable, Identifiable, Equatable {
@@ -100,7 +102,7 @@ enum Planner {
         var results: [String] = []
         for r in s.races.sorted(by: {$0.start<$1.start}) where Days.day(r.start)>=Days.day(today) {
             let prev = s.races.filter { $0.id != r.id && $0.end < r.start }.max(by: {$0.end<$1.end})
-            let gapStart = max(s.anchor,prev.map {Days.add($0.end,$0.kind.recovery+1)} ?? s.anchor)
+            let gapStart = prev?.kind == .half ? s.anchor : max(s.anchor,prev.map {Days.add($0.end,$0.kind.recovery+1)} ?? s.anchor)
             let weeks = Days.between(gapStart,r.start)/7
             if weeks < r.kind.minimumBuild && r.kind != .trail25 { results.append("\(r.name): only \(max(0,weeks)) build weeks remain; do not compress missed training. Consider postponing or treating as a non-competitive event.") }
             if let p = r.kind.prerequisite, !s.races.contains(where: {$0.kind == p && $0.completed && $0.end < r.start}) { results.append("\(r.name): complete and recover from a \(p.rawValue) first. Higher-distance training is held at the previous stage until confirmed.") }
@@ -124,7 +126,7 @@ enum Planner {
         let left = next.map { Days.between(d,$0.start) } ?? 9999
         let weekday = (Days.cal.component(.weekday,from:d)+5)%7
         if let p = prev, age<=p.kind.recovery {
-            let fullRest = p.kind == .trail25 ? 3 : p.kind == .hike ? 4 : 7
+            let fullRest = p.kind == .half ? 2 : p.kind == .trail25 ? 3 : p.kind == .hike ? 4 : 7
             if age<=fullRest || weekday==0 || weekday==4 { return make("Rest",.rest,0,"Prioritize sleep, food, and symptom recovery after \(p.name).", "Post-event recovery") }
             return make("Gentle recovery",.cross,20,"Easy walk, pool or gentle cycling only if comfortable. No intense exercise.","Post-event recovery")
         }
@@ -147,8 +149,8 @@ enum Planner {
         if taper { target = Int(Double(target)*(left<=7 ? 0.45 : 0.65)) }
         if afterPause { target = Int(Double(target)*0.65) }
         if afterPeriod { target = Int(Double(target)*0.8) }
-        let phase = taper ? "Taper" : afterPause ? "Return after break" : afterPeriod ? "Return after rest" : deload ? "Recovery week" : kind == .marathon ? "Marathon build" : kind == .hike ? "Mountain endurance" : "Trail foundation / build"
-        let trail = kind != .marathon
+        let phase = taper ? "Taper" : afterPause ? "Return after break" : afterPeriod ? "Return after rest" : deload ? "Recovery week" : kind == .marathon ? "Marathon build" : kind == .half ? "Half marathon build" : kind == .hike ? "Mountain endurance" : "Trail foundation / build"
+        let trail = kind != .marathon && kind != .half
         func dose(_ fraction: Double, cap: Int = 600) -> Int { max(10,min(cap,Int((Double(target)*fraction/5).rounded())*5)) }
         if taper && left<=2 { return make("Rest / race preparation",.rest,0,"Sleep, prepare gear and nutrition. Do not add missed training.",phase) }
         switch weekday {
@@ -160,7 +162,7 @@ enum Planner {
             return make(uphill ? "Uphill endurance" : "Easy run",uphill ? .hike : .run,dose(0.23),uphill ? "Incline treadmill 5–10% or stepper, easy effort. Hike instead of forcing pace. Build gentle downhill practice outdoors when pain-free." : "Conversational effort, no speed target.",phase)
         case 4: return make(taper ? "Rest" : "Easy cross-training",taper ? .rest : .cross,taper ? 0 : 25,"Easy swim, cycling or elliptical. Skip if tired.",phase)
         case 5:
-            let long = dose(0.40,cap:kind == .marathon ? 180 : 240)
+            let long = dose(0.40,cap:kind == .marathon ? 180 : kind == .half ? 150 : 240)
             return make(trail ? "Long trail / hike-run" : "Long easy run",trail ? .trail : .run,long,"Easy time on feet, practice kit and fueling. Walk steep climbs; descend gently. Stop if pain changes gait." + ((kind == .ultra100 || kind == .ultra100M) && week%4==2 && !taper ? " Include safe headlamp practice on a familiar route with a companion if appropriate." : ""),phase)
         default:
             if taper || deload || afterPause { return make("Rest or gentle walk",.rest,0,"No back-to-back load this week.",phase) }
