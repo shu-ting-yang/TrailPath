@@ -45,3 +45,11 @@ jobs:
             -scheme TrailPath \
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO
+      - name: Run Xcode unit tests
+        run: |
+          xcodebuild test \
+          -project TrailPath.xcodeproj \
+          -scheme TrailPath \
+          -destination 'platform=iOS Simulator,name=iPhone 16' \
+          CODE_SIGNING_ALLOWED=NO
+
