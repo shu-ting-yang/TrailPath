@@ -33,3 +33,5 @@ build. Or run it later from Actions → Build patched SideStore → Run workflow
 
 Never install "fixed" IPAs from random websites. This one is built from
 pinned official source; check the attached diff and SHA256.
+
+Note: first workflow runs on 29 Dec 2026 failed to acquire a macOS runner (GitHub capacity), so the builds were retriggered. That failure was not a code error.
