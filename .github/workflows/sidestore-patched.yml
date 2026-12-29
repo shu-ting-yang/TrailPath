@@ -1,0 +1,61 @@
+name: Build patched SideStore
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/sidestore-patched.yml"
+      - "docs/sidestore-patch/**"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Check out TrailPath (patch files)
+        uses: actions/checkout@v4
+
+      - name: Check out pinned official SideStore
+        uses: actions/checkout@v4
+        with:
+          repository: SideStore/SideStore
+          ref: a6cb0e7b5cbe8ab5feef2a357dc9a6bdd6ad5aa0
+          submodules: recursive
+          path: sidestore-src
+
+      - name: Apply sign-in identity patch and save exact diff
+        run: |
+          python3 docs/sidestore-patch/apply_patch.py \
+            sidestore-src/Dependencies/SideSign/Sources/DeveloperPortal/Authentication.swift
+          cd sidestore-src/Dependencies/SideSign
+          git diff > "$GITHUB_WORKSPACE/SideStore-patch.diff"
+          cat "$GITHUB_WORKSPACE/SideStore-patch.diff"
+
+      - name: Install build tools
+        run: brew install ldid xcbeautify
+
+      - name: Build SideStore IPA
+        working-directory: sidestore-src
+        run: |
+          set -o pipefail
+          NSUnbufferedIO=YES make -B build 2>&1 | xcbeautify --renderer github-actions
+          make fakesign
+          make ipa
+          cp SideStore.ipa "$GITHUB_WORKSPACE/SideStore-patched.ipa"
+
+      - name: Checksum
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          shasum -a 256 SideStore-patched.ipa | tee SideStore-patched.ipa.sha256
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "sidestore-patched-${{ github.run_number }}" \
+            SideStore-patched.ipa SideStore-patched.ipa.sha256 SideStore-patch.diff \
+            --title "Patched SideStore (sign-in fix)" \
+            --notes "Built in GitHub Actions from pinned official SideStore a6cb0e7 plus the small sign-in identity patch in docs/sidestore-patch. Exact diff attached as SideStore-patch.diff. Verify SHA256 before installing. Switch back to official SideStore when upstream ships the fix."
