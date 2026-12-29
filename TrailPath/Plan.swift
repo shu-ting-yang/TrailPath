@@ -10,6 +10,18 @@ enum Days {
     static func date(_ s: String) -> Date { let p = s.split(separator: "-").compactMap { Int($0) }; guard p.count == 3, let d = cal.date(from: DateComponents(year:p[0],month:p[1],day:p[2])) else { return day(Date()) }; return d }
     static func monday(_ d: Date) -> Date { add(d, -((cal.component(.weekday, from:d)+5)%7)) }
     static func time(_ d: Date, hour: Int = 7, minute: Int = 0) -> Date { cal.date(bySettingHour:hour, minute:minute, second:0, of:day(d)) ?? day(d) }
+    // EventKit treats an all-day event's end as the last moment of its final day, not as an
+    // exclusive next-day midnight (Google Calendar's convention). Writing next-day midnight
+    // therefore produced two-day events once synced to Google, so end all-day events at
+    // 23:59:59 on their only day.
+    static func allDayEnd(_ d: Date) -> Date { cal.date(bySettingHour:23, minute:59, second:59, of:day(d)) ?? day(d) }
+    // Whole days covered by an all-day event, accepting either end convention on read-back:
+    // 23:59:59 on the final day (EventKit) or midnight after it (Google). The pre-fix
+    // two-day Rest events read back as a span of 2 under both conventions.
+    static func allDaySpan(start: Date, end: Date) -> Int {
+        if end == day(end) { return max(1, between(start, end)) }
+        return max(1, between(start, end) + 1)
+    }
 }
 
 enum RaceKind: String, Codable, CaseIterable, Identifiable {
@@ -48,7 +60,9 @@ struct Session: Identifiable, Codable, Equatable {
 struct Edit: Codable, Equatable {
     var date: Date; var title: String; var minutes: Int; var allDay = false; var skipped = false
 }
-struct PublishedEvent: Codable, Equatable { var date: Date; var title: String; var minutes: Int; var allDay: Bool }
+// `days` is the all-day span (nil for timed events, and in state saved before it existed,
+// so old local state still decodes). It lets sync spot and repair over-long all-day events.
+struct PublishedEvent: Codable, Equatable { var date: Date; var title: String; var minutes: Int; var allDay: Bool; var days: Int? = nil }
 struct PlanState: Codable {
     var races = Race.defaults(); var pauses: [Pause] = []; var periodStarts: [Date] = []; var manualPeriods: [Date] = []; var restDays = 4
     var baseline = 140; var activityHistoryConfirmed = false; var anchor = Days.date("2026-12-21")

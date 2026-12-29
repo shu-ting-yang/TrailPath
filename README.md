@@ -76,6 +76,6 @@ If persistent knee pain, instability, worsening symptoms, severe fatigue, fainti
 
 ## 5. Validation and limitations
 
-- `swiftc TrailPath/Plan.swift Tests/main.swift -o /tmp/trailpath-tests && /tmp/trailpath-tests` runs the 27 core checks. See Tests/test-results.txt. Run on Mac/Linux with Swift.
+- `swiftc TrailPath/Plan.swift Tests/main.swift -o /tmp/trailpath-tests && /tmp/trailpath-tests` runs the 32 core checks. See Tests/test-results.txt. Run on Mac/Linux with Swift.
 - Swift source syntax parsed and Info.plist checked. No iOS framework type-check, simulator run, or on-device HealthKit/EventKit permission test was possible in this environment. There may be build issues or integration edge cases. Verify with test events and workouts, particularly edits/deletions, DST/time zones, overlapping events, denied Health permissions and incomplete Health records.
 - No real activity/period data is bundled. No invented 50K/100K/100M booking dates. Not a medical device or production release.
