@@ -63,8 +63,10 @@ final class HealthBridge {
     var calendars:[EKCalendar] { store.calendars(for:.event).filter(\.allowsContentModifications).sorted{$0.title<$1.title} }
     func selected(_ id:String) throws -> EKCalendar { guard EKEventStore.authorizationStatus(for:.event) == .fullAccess, let cal=store.calendar(withIdentifier:id),cal.allowsContentModifications else { throw IntegrationError(message:"Select a writable training calendar and allow full calendar access.") }; return cal }
     func id(_ e:EKEvent) -> String? { if let u=e.url,u.scheme=="trailpath",u.host=="session" { return u.lastPathComponent }; return e.notes?.split(separator:"\n").first(where:{$0.hasPrefix("TrailPath-ID: ")}).map { String($0.dropFirst("TrailPath-ID: ".count)) } }
-    func snapshot(_ e:EKEvent)->PublishedEvent { PublishedEvent(date:e.startDate,title:e.title ?? "Workout",minutes:e.isAllDay ? 0 : max(1,Int(e.endDate.timeIntervalSince(e.startDate)/60)),allDay:e.isAllDay) }
-    func same(_ a:PublishedEvent,_ b:PublishedEvent)->Bool { a.title==b.title && a.minutes==b.minutes && a.allDay==b.allDay && (a.allDay ? Days.key(a.date)==Days.key(b.date) : abs(a.date.timeIntervalSince(b.date))<60) }
+    func snapshot(_ e:EKEvent)->PublishedEvent { PublishedEvent(date:e.startDate,title:e.title ?? "Workout",minutes:e.isAllDay ? 0 : max(1,Int(e.endDate.timeIntervalSince(e.startDate)/60)),allDay:e.isAllDay,days:e.isAllDay ? Days.allDaySpan(start:e.startDate,end:e.endDate) : nil) }
+    // Span is only checked when publishing: an over-long all-day event (the pre-fix two-day
+    // Rest events) must be rewritten, but must not be mistaken for an inbound user edit.
+    func same(_ a:PublishedEvent,_ b:PublishedEvent,checkSpan:Bool=false)->Bool { a.title==b.title && a.minutes==b.minutes && a.allDay==b.allDay && (a.allDay ? Days.key(a.date)==Days.key(b.date) : abs(a.date.timeIntervalSince(b.date))<60) && (!checkSpan || !a.allDay || (a.days ?? 1)==(b.days ?? 1)) }
     func sync(_ input:PlanState,today:Date,allowWrites:Bool) throws -> PlanState {
         var s=input; let cal=try selected(s.calendarID); let begin=Days.add(today,-365),end=Days.add(today,365); let existing=store.events(matching:store.predicateForEvents(withStart:begin,end:end,calendars:[cal])); var indexed:[String:EKEvent]=[:]
         for e in existing { if let key=id(e),indexed[key]==nil { indexed[key]=e } }
@@ -80,10 +82,10 @@ final class HealthBridge {
             let allDay=row.allDay || row.minutes==0
             let start=allDay ? Days.day(row.date) : (s.edits[row.id] != nil ? row.date : Days.time(row.date))
             let title=row.sport == .rest ? "Rest" : row.title
-            let desired=PublishedEvent(date:start,title:title,minutes:allDay ? 0 : row.minutes,allDay:allDay)
+            let desired=PublishedEvent(date:start,title:title,minutes:allDay ? 0 : row.minutes,allDay:allDay,days:allDay ? 1 : nil)
             let event=indexed[row.id] ?? EKEvent(eventStore:store)
-            if indexed[row.id] != nil && same(snapshot(event),desired) { s.published[row.id]=desired; continue }
-            event.calendar=cal; event.title=title; event.isAllDay=allDay; event.startDate=start; event.endDate=allDay ? Days.add(start,1) : start.addingTimeInterval(Double(row.minutes)*60); event.url=URL(string:"trailpath://session/\(row.id)"); event.notes="TrailPath-ID: \(row.id)\nOpen TrailPath for workout details."; try store.save(event,span:.thisEvent,commit:false); s.published[row.id]=desired
+            if indexed[row.id] != nil && same(snapshot(event),desired,checkSpan:true) { s.published[row.id]=desired; continue }
+            event.calendar=cal; event.title=title; event.isAllDay=allDay; event.startDate=start; event.endDate=allDay ? Days.allDayEnd(start) : start.addingTimeInterval(Double(row.minutes)*60); event.url=URL(string:"trailpath://session/\(row.id)"); event.notes="TrailPath-ID: \(row.id)\nOpen TrailPath for workout details."; try store.save(event,span:.thisEvent,commit:false); s.published[row.id]=desired
         }
         // Never delete arbitrary or externally edited events; only remove untouched owned events
         // that disappeared from the active window because of local skip or collision.
