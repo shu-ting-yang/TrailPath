@@ -1,8 +1,9 @@
 import SwiftUI
 import EventKit
+import Security
 
 @MainActor final class Model: ObservableObject {
-    @Published var state=PlanState() { didSet { persist(); if !applyingCalendar && autoPublish && !state.calendarID.isEmpty && (oldValue.races != state.races || oldValue.pauses != state.pauses || oldValue.periodStarts != state.periodStarts || oldValue.manualPeriods != state.manualPeriods || oldValue.restDays != state.restDays || oldValue.baseline != state.baseline || oldValue.activityHistoryConfirmed != state.activityHistoryConfirmed || oldValue.edits != state.edits || oldValue.painHold != state.painHold) { queueCalendar() } } }
+    @Published var state=PlanState() { didSet { persist(); if !applyingRemote && CloudPlan(oldValue) != CloudPlan(state) { syncDirty=true; queueCloudPush() }; if !applyingCalendar && autoPublish && !state.calendarID.isEmpty && (oldValue.races != state.races || oldValue.pauses != state.pauses || oldValue.periodStarts != state.periodStarts || oldValue.manualPeriods != state.manualPeriods || oldValue.restDays != state.restDays || oldValue.baseline != state.baseline || oldValue.activityHistoryConfirmed != state.activityHistoryConfirmed || oldValue.edits != state.edits || oldValue.painHold != state.painHold) { queueCalendar() } } }
     @Published var autoPublish=UserDefaults.standard.bool(forKey:"autoPublish") { didSet { UserDefaults.standard.set(autoPublish,forKey:"autoPublish"); if autoPublish { queueCalendar() } } }
     private var applyingCalendar=false
     private var pending:Task<Void,Never>?
@@ -24,6 +25,7 @@ import EventKit
     func syncCalendar(write:Bool=true) { guard !busy else { return }; do { applyingCalendar=true; defer { applyingCalendar=false }; state=try calendar.sync(state,today:today,allowWrites:write); status=write ? "Calendar refreshed and next 42 days reconciled." : "Calendar changes imported." } catch { status=error.localizedDescription } }
     func refresh() async {
         guard !busy else { return }; busy=true; defer { busy=false }; var messages:[String]=[]
+        if syncToken != nil { await syncCloud(); messages.append(syncStatus) }
         if healthEnabled {
             do {
                 let r=Planner.merge(try await health.workouts())
@@ -51,6 +53,80 @@ import EventKit
         status=messages.isEmpty ? "No integrations connected yet." : messages.joined(separator:" ")
     }
     func removeHealth() { healthEnabled=false; UserDefaults.standard.set(false,forKey:"healthEnabled"); state.periodStarts=[]; state.activities=[]; state.activityHistoryConfirmed=false; status="Health cache cleared. Revoke access in Apple Health if desired." }
+
+    // MARK: Cloud plan sync (private Worker in the owner's Cloudflare account)
+    // The token is set by the owner as the Worker's SYNC_TOKEN secret and entered
+    // once here; it is stored in the Keychain, never in plan state or UserDefaults.
+    static let syncEndpoint = URL(string:"https://trailpath-sync.trailpath-shuting.workers.dev/state")!
+    @Published var syncStatus = "Cloud sync not set up."
+    @Published var syncConflict = false
+    var syncVersion: Int { get { UserDefaults.standard.integer(forKey:"syncVersion") } set { UserDefaults.standard.set(newValue,forKey:"syncVersion") } }
+    var syncDirty: Bool { get { UserDefaults.standard.bool(forKey:"syncDirty") } set { UserDefaults.standard.set(newValue,forKey:"syncDirty") } }
+    private var applyingRemote=false
+    private var pendingPush:Task<Void,Never>?
+    var syncToken: String? { Keychain.read("syncToken") }
+    func setSyncToken(_ token:String) { Keychain.write("syncToken",token.trimmingCharacters(in:.whitespacesAndNewlines)); syncStatus = token.isEmpty ? "Cloud sync not set up." : "Sync token saved. Tap Sync now." }
+    func queueCloudPush() { guard syncToken != nil else { return }; pendingPush?.cancel(); pendingPush=Task { try? await Task.sleep(nanoseconds:1_500_000_000); guard !Task.isCancelled else { return }; await syncCloud() } }
+    private func syncRequest(method:String, body:Data? = nil) -> URLRequest? {
+        guard let token=syncToken, !token.isEmpty else { return nil }
+        var r=URLRequest(url:Self.syncEndpoint); r.httpMethod=method; r.httpBody=body
+        r.setValue("Bearer \(token)",forHTTPHeaderField:"Authorization"); r.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        r.timeoutInterval=20; return r
+    }
+    // Fetch, then upload-first / download / push / report conflict. Local copy always
+    // remains usable offline; nothing is overwritten on conflict.
+    func syncCloud(force:SyncDecision? = nil) async {
+        guard let get=syncRequest(method:"GET") else { syncStatus="Cloud sync not set up. Add your sync token in Settings."; return }
+        do {
+            let (data,response)=try await URLSession.shared.data(for:get)
+            guard let http=response as? HTTPURLResponse else { syncStatus="Cloud sync failed: no response."; return }
+            if http.statusCode==401 { syncStatus="Cloud sync rejected the token. Check it matches the Worker's SYNC_TOKEN secret."; return }
+            if http.statusCode==503 { syncStatus="Cloud sync token is not configured on the server yet."; return }
+            guard http.statusCode==200 else { syncStatus="Cloud sync failed (HTTP \(http.statusCode)). Local plan unchanged."; return }
+            let remote=try JSONDecoder().decode(SyncDocument.self,from:data)
+            switch force ?? syncDecision(localVersion:syncVersion,dirty:syncDirty,remote:remote) {
+            case .inSync: syncStatus="Cloud plan in sync (version \(remote.version))."; syncConflict=false
+            case .download:
+                guard let cloud=remote.state else { return }
+                applyingRemote=true; state=cloud.applied(to:state); applyingRemote=false
+                syncVersion=remote.version; syncDirty=false; syncConflict=false
+                syncStatus="Downloaded cloud plan (version \(remote.version))."
+                if autoPublish && !state.calendarID.isEmpty { queueCalendar() }
+            case .uploadFirst, .push:
+                try await pushCloud(baseVersion:remote.version)
+            case .conflict:
+                syncConflict=true
+                syncStatus="Cloud plan changed elsewhere (version \(remote.version)) and this phone has unsynced edits. Nothing overwritten — choose below in Settings."
+            }
+        } catch { syncStatus="Cloud sync failed: \(error.localizedDescription) Local plan unchanged." }
+    }
+    private func pushCloud(baseVersion:Int) async throws {
+        let body=try JSONEncoder().encode(SyncUpload(baseVersion:baseVersion,state:CloudPlan(state)))
+        guard let put=syncRequest(method:"PUT",body:body) else { return }
+        let (data,response)=try await URLSession.shared.data(for:put)
+        guard let http=response as? HTTPURLResponse else { syncStatus="Cloud upload failed: no response."; return }
+        if http.statusCode==409 { syncConflict=true; syncStatus="Cloud plan changed during upload. Nothing overwritten — sync again and resolve in Settings."; return }
+        guard http.statusCode==200 else { syncStatus="Cloud upload failed (HTTP \(http.statusCode))."; return }
+        struct Ack:Decodable{var version:Int}
+        let ack=try JSONDecoder().decode(Ack.self,from:data)
+        syncVersion=ack.version; syncDirty=false; syncConflict=false
+        syncStatus="Cloud plan uploaded (version \(ack.version))."
+    }
+    func resolveConflict(useCloud:Bool) async { syncConflict=false; await syncCloud(force:useCloud ? .download : .push) }
+}
+enum Keychain {
+    static func read(_ key:String) -> String? {
+        let q:[String:Any]=[kSecClass as String:kSecClassGenericPassword,kSecAttrAccount as String:key,kSecReturnData as String:true,kSecMatchLimit as String:kSecMatchLimitOne]
+        var item:CFTypeRef?; guard SecItemCopyMatching(q as CFDictionary,&item)==errSecSuccess, let data=item as? Data else { return nil }
+        return String(data:data,encoding:.utf8)
+    }
+    static func write(_ key:String,_ value:String) {
+        let q:[String:Any]=[kSecClass as String:kSecClassGenericPassword,kSecAttrAccount as String:key]
+        SecItemDelete(q as CFDictionary)
+        guard !value.isEmpty else { return }
+        var add=q; add[kSecValueData as String]=Data(value.utf8); add[kSecAttrAccessible as String]=kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(add as CFDictionary,nil)
+    }
 }
 
 @main struct TrailPathApp: App {
@@ -157,6 +233,20 @@ struct SettingsView:View {
         Section("Connections") { Button(m.healthEnabled ? "Refresh Apple Health data" : "Connect Apple Health") {Task{await m.connectHealth()}};if m.healthEnabled{Button("Stop importing and clear local Health data",role:.destructive){m.removeHealth()}.disabled(m.busy)};Button("Allow calendar access") {Task{await m.connectCalendar()}};if !m.calendarChoices.isEmpty {Picker("Training calendar",selection:Binding(get:{m.state.calendarID},set:{m.setCalendar($0)})){Text("None").tag("");ForEach(m.calendarChoices,id:\.calendarIdentifier){c in Text("\(c.title) · \(c.source.title)").tag(c.calendarIdentifier)}}};Button("Refresh all sources"){Task{await m.refresh()}}.disabled(m.busy);Button("Sync calendar (publish / pull)"){m.syncCalendar()}.disabled(m.busy || m.state.calendarID.isEmpty);Toggle("Automatically publish changes",isOn:$m.autoPublish).disabled(m.state.calendarID.isEmpty);Text(m.status).font(.footnote).foregroundStyle(.secondary) }
         Section("Starting training load") { Stepper("Initial time on feet: \(m.state.baseline) min/week",value:$m.state.baseline,in:40...600,step:10);Toggle("Use imported history for planning",isOn:$m.state.activityHistoryConfirmed).disabled(m.state.activities.isEmpty);Text("Compare the last four weeks with Suunto before enabling. Missing workouts can distort the training baseline. Future targets are estimates, not fitness clearance.").font(.caption) }
         Section("Recovery preferences — private") { Stepper("Rest days from period start: \(m.state.restDays)",value:$m.state.restDays,in:0...10);DatePicker("Add logged or expected start",selection:$manualStart,displayedComponents:.date);Button("Add rest block") {if !m.state.manualPeriods.contains(Days.day(manualStart)){m.state.manualPeriods.append(Days.day(manualStart))}};ForEach(m.state.manualPeriods,id:\.self){ d in Text(d.formatted(date:.abbreviated,time:.omitted)) }.onDelete{m.state.manualPeriods.remove(atOffsets:$0)};Text("HealthKit provides logged flow, not Apple's cycle forecasts. Expected dates are manual, optional, and never written to your calendar. The calendar shows only Rest.").font(.caption);Toggle("Pain / recovery hold",isOn:$m.state.painHold) }
-        Section("Privacy") { Text("Health and activity data stay on this device. No additional workout account, API credentials or external training service is required. Calendar sync writes generic workout titles only, not menstrual data. This is a training aid, not medical advice.").font(.footnote) }
+        Section("Cloud plan sync") { SyncSettings() }
+        Section("Privacy") { Text("Health activities and period starts stay on this device. If you set up cloud sync, plan fields (races, pauses, edits, baseline, recovery preferences) are stored in your own Cloudflare account, protected by your sync token. Calendar sync writes generic workout titles only, not menstrual data. This is a training aid, not medical advice.").font(.footnote) }
     }.navigationTitle("Settings") } }
+}
+
+struct SyncSettings:View {
+    @EnvironmentObject var m:Model; @State private var token=""
+    var body:some View { VStack(alignment:.leading,spacing:10) {
+        Text("Your plan can sync through a private server in your own Cloudflare account, so it can be viewed and adjusted outside this phone. Health activities stay on-device.").font(.footnote)
+        SecureField(m.syncToken == nil ? "Sync token" : "Sync token (saved — enter to replace)",text:$token)
+        HStack { Button("Save token") { m.setSyncToken(token); token="" }.disabled(token.isEmpty)
+               Button("Sync now") { Task { await m.syncCloud() } }.disabled(m.syncToken == nil) }
+        Text(m.syncStatus).font(.footnote).foregroundStyle(.secondary)
+        if m.syncConflict { Button("Use cloud copy (discard this phone's unsynced edits)") { Task { await m.resolveConflict(useCloud:true) } }
+                            Button("Overwrite cloud with this phone's plan",role:.destructive) { Task { await m.resolveConflict(useCloud:false) } } }
+    } }
 }
