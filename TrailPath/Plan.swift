@@ -39,11 +39,90 @@ enum RaceKind: String, Codable, CaseIterable, Identifiable {
     var taper: Int { switch self { case .half: 5; case .marathon: 14; case .trail25: 7; case .hike: 7; case .ultra50: 14; case .ultra100: 21; case .ultra100M: 21 } }
     var recovery: Int { switch self { case .half: 5; case .marathon: 14; case .trail25: 7; case .hike: 10; case .ultra50: 14; case .ultra100: 21; case .ultra100M: 28 } }
     var minimumBuild: Int { switch self { case .half: 6; case .marathon: 12; case .trail25: 4; case .hike: 8; case .ultra50: 16; case .ultra100: 20; case .ultra100M: 24 } }
-    var peak: Int { switch self { case .half: 240; case .marathon: 300; case .trail25: 280; case .hike: 280; case .ultra50: 360; case .ultra100: 480; case .ultra100M: 600 } }
+    // Peak weekly minutes on feet. OCC peak is 8-10 h/week; growth from the
+    // measured baseline still bounds how fast the target can rise.
+    var peak: Int { switch self { case .half: 240; case .marathon: 300; case .trail25: 330; case .hike: 480; case .ultra50: 540; case .ultra100: 600; case .ultra100M: 660 } }
     var prerequisite: RaceKind? { switch self { case .ultra100: .ultra50; case .ultra100M: .ultra100; default: nil } }
+    var isTrail: Bool { self != .marathon && self != .half }
+    // Peak weekly vertical gain budget (metres) in the specific block.
+    // OCC is ~3,500 m+ over 60 km; 2,500-3,800 m/week is the research range
+    // for its peak weeks, scaled down for shorter/flatter targets.
+    var verticalPeak: Int {
+        switch self {
+        case .half: return 600
+        case .marathon: return 800
+        case .trail25: return 1800
+        case .hike: return 2500
+        case .ultra50: return 3200
+        case .ultra100: return 4000
+        case .ultra100M: return 5000
+        }
+    }
+    // Descent budget as a fraction of ascent. Trail targets need descent
+    // tracked separately (gym ascent work has no descent); road targets less.
+    var descentRatio: Double { isTrail ? 0.85 : 0.5 }
+    // Fuelling ceiling to gut-train toward, grams of carbohydrate per hour.
+    var fuelCap: Int {
+        switch self {
+        case .half: return 60
+        case .marathon: return 75
+        case .trail25: return 70
+        case .hike: return 70
+        case .ultra50, .ultra100, .ultra100M: return 90
+        }
+    }
+    // UTMB Index category required to enter a Final of this kind.
+    var requiredIndex: UTMBCategory? {
+        switch self {
+        case .ultra50: return .k20
+        case .ultra100: return .k50
+        case .ultra100M: return .k100
+        default: return nil
+        }
+    }
+}
+
+// UTMB World Series race categories. Finishing earns Running Stones
+// (1/2/3/4 by category, doubled at a Major) and a UTMB Index in that
+// category; both need a finish within the previous 24 months to enter a
+// Final lottery, and each stone is an extra lottery chance.
+enum UTMBCategory: String, Codable, CaseIterable, Identifiable {
+    case k20 = "20K", k50 = "50K", k100 = "100K", k100M = "100M"
+    var id: String { rawValue }
+    var rank: Int {
+        switch self { case .k20: return 1; case .k50: return 2; case .k100: return 3; case .k100M: return 4 }
+    }
+    var baseStones: Int { rank }
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = UTMBCategory(rawValue: raw) ?? .k20
+    }
+}
+
+struct StoneRecord: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var eventName: String
+    var date: Date
+    var category: UTMBCategory
+    var stones: Int
+    var isMajor = false
 }
 struct Race: Codable, Identifiable, Equatable {
     var id = UUID(); var name: String; var kind: RaceKind; var start: Date; var end: Date; var completed = false
+    // Race-demand model and UTMB entry data, filled in when known.
+    var distanceKm: Double? = nil
+    var elevationGain: Int? = nil
+    var elevationLoss: Int? = nil
+    var cutoffMinutes: Int? = nil
+    var utmbCategory: UTMBCategory? = nil
+    // Stones this finish would earn if completed (doubled at a Major).
+    // Planned races project the bank; banked stones live in StoneRecords.
+    var stonesAwarded: Int? = nil
+    var isMajor: Bool? = nil
+    var kmEffort: Double? {
+        guard let distanceKm else { return nil }
+        return distanceKm + Double(elevationGain ?? 0) / 100
+    }
     static func defaults() -> [Race] { [
         Race(name:"Paris Marathon",kind:.marathon,start:Days.date("2027-04-04"),end:Days.date("2027-04-04")),
         Race(name:"Eryri 25K",kind:.trail25,start:Days.date("2027-05-16"),end:Days.date("2027-05-16")),
@@ -65,6 +144,11 @@ struct Activity: Codable, Identifiable, Equatable {
 }
 struct Session: Identifiable, Codable, Equatable {
     var id: String; var date: Date; var title: String; var sport: Sport; var minutes: Int; var detail: String; var phase: String; var fixed = false; var allDay = false
+    // Prescribed vertical gain/loss (metres) and fuelling target
+    // (grams of carbohydrate per hour), where relevant.
+    var verticalGain: Int? = nil
+    var verticalLoss: Int? = nil
+    var fuelGramsPerHour: Int? = nil
 }
 struct Edit: Codable, Equatable {
     var date: Date; var title: String; var minutes: Int; var allDay = false; var skipped = false
@@ -77,6 +161,49 @@ struct PlanState: Codable {
     var baseline = 140; var activityHistoryConfirmed = false; var anchor = Days.date("2026-12-21")
     var activities: [Activity] = []; var edits: [String:Edit] = [:]; var done: Set<String> = []; var calendarID = ""; var published: [String:PublishedEvent] = [:]
     var painHold = false
+    // UTMB entry planning and readiness inputs.
+    var stoneRecords: [StoneRecord] = []
+    var targetStones = 10
+    var mobilityBoost = false
+    var ferritinChecked: Date? = nil
+    // Swimming/boxing access ends late February 2027; until then Friday is
+    // easy cross-training, after that it becomes the second strength session.
+    var crossTrainingUntil: Date? = Days.date("2027-02-28")
+
+    init() {}
+
+    // Tolerant decoding: state saved by older app versions (missing newer
+    // keys) must still load, with defaults for anything absent.
+    enum CodingKeys: String, CodingKey {
+        case races, pauses, periodStarts, manualPeriods, restDays, baseline
+        case activityHistoryConfirmed, anchor, activities, edits, done
+        case calendarID, published, painHold
+        case stoneRecords, targetStones, mobilityBoost, ferritinChecked
+        case crossTrainingUntil
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        races = try c.decodeIfPresent([Race].self, forKey: .races) ?? Race.defaults()
+        pauses = try c.decodeIfPresent([Pause].self, forKey: .pauses) ?? []
+        periodStarts = try c.decodeIfPresent([Date].self, forKey: .periodStarts) ?? []
+        manualPeriods = try c.decodeIfPresent([Date].self, forKey: .manualPeriods) ?? []
+        restDays = try c.decodeIfPresent(Int.self, forKey: .restDays) ?? 4
+        baseline = try c.decodeIfPresent(Int.self, forKey: .baseline) ?? 140
+        activityHistoryConfirmed = try c.decodeIfPresent(Bool.self, forKey: .activityHistoryConfirmed) ?? false
+        anchor = try c.decodeIfPresent(Date.self, forKey: .anchor) ?? Days.date("2026-12-21")
+        activities = try c.decodeIfPresent([Activity].self, forKey: .activities) ?? []
+        edits = try c.decodeIfPresent([String: Edit].self, forKey: .edits) ?? [:]
+        done = try c.decodeIfPresent(Set<String>.self, forKey: .done) ?? []
+        calendarID = try c.decodeIfPresent(String.self, forKey: .calendarID) ?? ""
+        published = try c.decodeIfPresent([String: PublishedEvent].self, forKey: .published) ?? [:]
+        painHold = try c.decodeIfPresent(Bool.self, forKey: .painHold) ?? false
+        stoneRecords = try c.decodeIfPresent([StoneRecord].self, forKey: .stoneRecords) ?? []
+        targetStones = try c.decodeIfPresent(Int.self, forKey: .targetStones) ?? 10
+        mobilityBoost = try c.decodeIfPresent(Bool.self, forKey: .mobilityBoost) ?? false
+        ferritinChecked = try c.decodeIfPresent(Date.self, forKey: .ferritinChecked)
+        crossTrainingUntil = try c.decodeIfPresent(Date.self, forKey: .crossTrainingUntil)
+            ?? Days.date("2027-02-28")
+    }
 }
 
 enum Planner {
@@ -105,6 +232,84 @@ enum Planner {
         guard totals.filter({$0>0}).count >= 2 else { return min(s.baseline,90) }
         return max(40,min(600,totals.reduce(0,+)/4))
     }
+    // MARK: Vertical, fuelling, guardrails
+
+    /// Weekly vertical gain budget. Builds from ~35% of the kind's peak
+    /// toward the full peak over the build, reduced in deload/taper weeks.
+    /// A known race climb overrides the generic peak at ~75% of race gain
+    /// (OCC: 3,500 m+ -> ~2,625 m peak week, inside the 2,500-3,800 range).
+    static func weeklyVertical(kind: RaceKind, race: Race?, week: Int,
+                               deload: Bool, taper: Bool, daysLeft: Int) -> Int {
+        var peak = Double(kind.verticalPeak)
+        if let gain = race?.elevationGain, gain > 0 {
+            peak = min(4000, max(400, Double(gain) * 0.75))
+        }
+        let buildFraction = min(1.0, 0.35 + 0.05 * Double(max(0, week)))
+        var target = peak * buildFraction
+        if deload { target *= 0.65 }
+        if taper { target *= daysLeft <= 7 ? 0.3 : 0.5 }
+        return Int((target / 50).rounded()) * 50
+    }
+
+    /// Fuelling target for a session, gut-trained upward by ~5 g/h every
+    /// two build weeks toward the kind's ceiling. Only sessions of 90+
+    /// minutes carry a target; feed every 20-30 min from minute 30.
+    static func fuelTarget(kind: RaceKind, week: Int, minutes: Int) -> Int? {
+        guard minutes >= 90 else { return nil }
+        let progressed = 50 + 5 * (max(0, week) / 2)
+        return min(kind.fuelCap, progressed)
+    }
+
+    /// Longest completed foot session in the 30 days before a date.
+    static func longestRecent(_ s: PlanState, before date: Date) -> Int? {
+        s.activities
+            .filter { $0.sport.foot && (1...30).contains(Days.between($0.start, date)) }
+            .map(\.minutes).max()
+    }
+
+    /// Long-run spike guardrail: a single run more than ~10% longer than
+    /// the longest of the previous 30 days carries materially higher
+    /// overuse-injury risk. Applied only with confirmed history, so an
+    /// incomplete import cannot silently shrink the plan.
+    static func longRunCap(_ s: PlanState, before date: Date) -> Int? {
+        guard s.activityHistoryConfirmed,
+              let longest = longestRecent(s, before: date), longest >= 60
+        else { return nil }
+        return Int(Double(longest) * 1.10)
+    }
+
+    // MARK: Running Stones / UTMB Index / lottery
+
+    static func bankedStones(_ s: PlanState) -> Int {
+        s.stoneRecords.reduce(0) { $0 + $1.stones }
+    }
+    /// Stones earned within the last 24 months; entry requires at least one
+    /// fresh stone even though the bank itself never expires.
+    static func freshStones(_ s: PlanState, at date: Date) -> Int {
+        s.stoneRecords
+            .filter { (0...730).contains(Days.between($0.date, date)) }
+            .reduce(0) { $0 + $1.stones }
+    }
+    /// Bank plus stones planned future races would earn if finished.
+    static func projectedStones(_ s: PlanState, today: Date) -> Int {
+        bankedStones(s) + s.races
+            .filter { !$0.completed && Days.day($0.start) >= Days.day(today) }
+            .reduce(0) { $0 + ($1.stonesAwarded ?? 0) }
+    }
+    /// A valid Index needs a finish in at least the required category
+    /// within the previous 24 months (stone records or completed races).
+    static func indexValid(_ s: PlanState, category: UTMBCategory, at date: Date) -> Bool {
+        let fromRecords = s.stoneRecords.contains {
+            $0.category.rank >= category.rank
+                && (0...730).contains(Days.between($0.date, date))
+        }
+        let fromRaces = s.races.contains {
+            $0.completed && ($0.utmbCategory?.rank ?? 0) >= category.rank
+                && (0...730).contains(Days.between($0.end, date))
+        }
+        return fromRecords || fromRaces
+    }
+
     static func warnings(_ s: PlanState, today: Date) -> [String] {
         var results: [String] = []
         for r in s.races.sorted(by: {$0.start<$1.start}) where Days.day(r.start)>=Days.day(today) {
@@ -115,12 +320,52 @@ enum Planner {
             if let p = r.kind.prerequisite, !s.races.contains(where: {$0.kind == p && $0.completed && $0.end < r.start}) { results.append("\(r.name): complete and recover from a \(p.rawValue) first. Higher-distance training is held at the previous stage until confirmed.") }
         }
         for (id,e) in s.edits where !e.skipped && Days.day(e.date)>=Days.day(today) && Days.key(e.date) != id { let target=session(e.date,s,today:today); if target.fixed || (target.sport == .rest && ["Recovery","Pause","Post-event recovery"].contains(target.phase)) { results.append("Moved session \(e.title) conflicts with protected recovery or an event on \(Days.key(e.date)); move it in Calendar or restore the plan. It is not recommended.") } }
+        // UTMB entry readiness for the next ultra Final target.
+        if let target = s.races.sorted(by: { $0.start < $1.start })
+            .first(where: { !$0.completed && Days.day($0.start) >= Days.day(today)
+                            && $0.kind.requiredIndex != nil }),
+           let required = target.kind.requiredIndex {
+            let banked = bankedStones(s)
+            let fresh = freshStones(s, at: target.start)
+            let projected = projectedStones(s, today: today)
+            if fresh == 0 {
+                results.append("\(target.name): no Running Stone earned within 24 months of the race yet — entry needs at least one fresh stone plus a valid \(required.rawValue) UTMB Index. Plan a World Series finish before the January lottery.")
+            }
+            if !indexValid(s, category: required, at: target.start) {
+                results.append("\(target.name): no valid \(required.rawValue) UTMB Index yet. A \(required.rawValue)-category (or higher) finish within 24 months is required; non-Series ultras earn no stones and may not count.")
+            }
+            if projected < s.targetStones {
+                results.append("Lottery bank: \(banked) stones banked, \(projected) projected including planned races, target \(s.targetStones). Each stone is an extra chance; a Major finish earns double. \(s.mobilityBoost ? "Low-carbon travel mobility boost (+30%) is on." : "Consider the low-carbon travel mobility boost (+30%) — train travel to Chamonix qualifies.")")
+            }
+            // Readiness gates and female-health guardrails. No weight-loss
+            // or deficit is ever prescribed; adequacy is the intervention.
+            let ferritinStale = s.ferritinChecked.map { Days.between($0, today) > 180 } ?? true
+            if ferritinStale {
+                results.append("Readiness: ferritin not checked in the last 6 months. Ask for ferritin (not just haemoglobin) at the next blood test; iron decisions are medical, not the app's.")
+            }
+            results.append("Fuelling gate for \(target.name): long days practised at 70-90 g carbohydrate/hour without GI distress above 4/10, protein 104-143 g/day, carbohydrate 5-8 g/kg on moderate days and 8-12 g/kg on heavy days. Never run a deliberate energy deficit in build or peak weeks.")
+        }
+        // Cycle regularity is a low-energy-availability signal, in-app only.
+        let starts = (s.periodStarts + s.manualPeriods)
+            .filter { Days.day($0) <= Days.day(today) }.sorted()
+        if starts.count >= 2 {
+            let gaps = zip(starts.dropFirst(), starts).map { Days.between($1, $0) }
+            let recentGaps = Array(gaps.suffix(6))
+            let sinceLast = starts.last.map { Days.between($0, today) } ?? 0
+            if recentGaps.contains(where: { $0 > 38 || $0 < 21 }) || sinceLast > 45 {
+                results.append("Cycle pattern has changed (irregular or missed period). With heavy training this can signal low energy availability — prioritise fuelling and discuss with a GP or sports-medicine clinician rather than training through it.")
+            }
+        }
         if s.painHold { results.append("Pain / recovery hold is active. No running or racing is recommended until symptoms settle and you are cleared when needed.") }
         return results
     }
     static func session(_ date: Date, _ s: PlanState, today: Date) -> Session {
         let d = Days.day(date), id = Days.key(d)
-        func make(_ title: String, _ sport: Sport, _ minutes: Int, _ detail: String, _ phase: String, fixed: Bool = false) -> Session { Session(id:id,date:d,title:title,sport:sport,minutes:minutes,detail:detail,phase:phase,fixed:fixed,allDay:fixed) }
+        func make(_ title: String, _ sport: Sport, _ minutes: Int, _ detail: String, _ phase: String, fixed: Bool = false, gain: Int? = nil, loss: Int? = nil, fuel: Int? = nil) -> Session {
+            Session(id: id, date: d, title: title, sport: sport, minutes: minutes,
+                    detail: detail, phase: phase, fixed: fixed, allDay: fixed,
+                    verticalGain: gain, verticalLoss: loss, fuelGramsPerHour: fuel)
+        }
         let events = s.races.sorted { $0.start < $1.start }
         let active = events.first { Days.day($0.start)<=d && d<=Days.day($0.end) }
         if let r = active { return make(r.name,r.kind == .hike ? .hike : .race,0, s.painHold || period(s,d) || s.pauses.contains(where:{$0.contains(d)}) ? "Event conflicts with recovery. Reassess participation; do not force it." : "Event day. Follow race/hike logistics and your practiced fueling. Duration is intentionally unset.","Event",fixed:true) }
@@ -157,23 +402,81 @@ enum Planner {
         if afterPause { target = Int(Double(target)*0.65) }
         if afterPeriod { target = Int(Double(target)*0.8) }
         let phase = taper ? "Taper" : afterPause ? "Return after break" : afterPeriod ? "Return after rest" : deload ? "Recovery week" : kind == .marathon ? "Marathon build" : kind == .half ? "Half marathon build" : kind == .hike ? "Mountain endurance" : "Trail foundation / build"
-        let trail = kind != .marathon && kind != .half
+        let trail = kind.isTrail
         func dose(_ fraction: Double, cap: Int = 600) -> Int { max(10,min(cap,Int((Double(target)*fraction/5).rounded())*5)) }
-        if taper && left<=2 { return make("Rest / race preparation",.rest,0,"Sleep, prepare gear and nutrition. Do not add missed training.",phase) }
+        // Weekly vertical budget, allocated across the week's key sessions.
+        let verticalWeek = weeklyVertical(kind: kind, race: next, week: week,
+                                          deload: deload, taper: taper, daysLeft: left)
+        func gainShare(_ fraction: Double) -> Int? {
+            let value = Int((Double(verticalWeek) * fraction / 10).rounded()) * 10
+            return value > 0 ? value : nil
+        }
+        func lossShare(_ fraction: Double) -> Int? {
+            guard let gain = gainShare(fraction) else { return nil }
+            return Int((Double(gain) * kind.descentRatio / 10).rounded()) * 10
+        }
+        func fuelNote(_ minutes: Int) -> String {
+            guard let fuel = fuelTarget(kind: kind, week: week, minutes: minutes) else { return "" }
+            return " Fuel at ~\(fuel) g carbohydrate/hour: start by minute 30, then every 20-30 minutes, practising race products; log GI comfort 0-10. Fluid roughly 400-800 ml/hour to thirst/sweat rate."
+        }
+        if taper && left<=2 { return make("Rest / race preparation",.rest,0,"Sleep, prepare gear and nutrition. Carbohydrate load 8-12 g/kg over the final 36-48 hours. Do not add missed training.",phase) }
         switch weekday {
-        case 0: return make("Rest or mobility",.rest,0,"Optional gentle mobility, no required workout.",phase)
-        case 1: return make("Easy run",.run,dose(0.22),"Conversational RPE 2–4/10. Flat or easy treadmill; walk breaks are fine.",phase)
-        case 2: return make(taper || afterPause ? "Light mobility" : "Strength",taper || afterPause ? .rest : .strength,taper || afterPause ? 0 : 30,"Controlled step-ups, calf raises, hip hinge, glute work and core. Pain-free range, 2 sets of 8–12, no failure; follow physio advice.",phase)
+        case 0: return make("Rest or mobility",.rest,0,"Optional gentle mobility, no required workout. Monday rest is essential after back-to-back weekends.",phase)
+        case 1:
+            // Tuesday quality: hill threshold for trail targets, strides for road.
+            if trail && !taper && !deload && !afterPause && !afterPeriod {
+                let minutes = dose(0.22)
+                return make("Hill threshold",.trail,minutes,"Warm up easy, then 4-6 x 6 min uphill at threshold effort (treadmill 10-15% or local hill), easy jog/hike down between. Power-hike steep sections with purpose; poles if practising. Finish conversational.",phase,gain:gainShare(0.2),loss:lossShare(0.2),fuel:fuelTarget(kind:kind,week:week,minutes:minutes))
+            }
+            return make("Easy run + strides",.run,dose(0.22),"Conversational RPE 2-4/10. Flat or easy treadmill; walk breaks are fine. Add 4-6 relaxed 20-second strides if legs feel good.",phase,gain:trail ? gainShare(0.1) : nil,loss:trail ? lossShare(0.1) : nil)
+        case 2:
+            if taper || afterPause || deload {
+                return make("Light mobility",.rest,0,"Gentle mobility and physio exercises only. No heavy lifting in taper, deload or return weeks.",phase)
+            }
+            return make("Strength A — heavy single-leg",.strength,45,"Office gym. Main lift 3-5 sets of 3-6 at RPE 7-9 (squat or trap-bar deadlift), single-leg RDL and split squat/step-up, slow eccentric step-downs, calf raises straight and bent knee, hip work. Physio exercises and pain-free range come first; stop a set if symptoms flare. Protein 104-143 g today.",phase)
         case 3:
-            let uphill = trail && !taper && !afterPause && !afterPeriod && !deload
-            return make(uphill ? "Uphill endurance" : "Easy run",uphill ? .hike : .run,dose(0.23),uphill ? "Incline treadmill 5–10% or stepper, easy effort. Hike instead of forcing pace. Build gentle downhill practice outdoors when pain-free." : "Conversational effort, no speed target.",phase)
-        case 4: return make(taper ? "Rest" : "Easy cross-training",taper ? .rest : .cross,taper ? 0 : 25,"Easy swim, cycling or elliptical. Skip if tired.",phase)
+            // Thursday alternates uphill endurance and downhill/eccentric work.
+            if trail && !taper && !afterPause && !afterPeriod && !deload {
+                let minutes = dose(0.23)
+                if week % 2 == 1 {
+                    let reps = week < 6 ? "4-6 x 30-60 seconds" : "6-10 x 2-3 minutes"
+                    return make("Downhill technique",.trail,minutes,"Warm up, then \(reps) controlled descending on a gentle local slope or stairs: quick light steps, tall posture, walk back up. Soreness beyond 72 hours or strength loss means the dose was too big — halve it next time. Easy running otherwise.",phase,gain:gainShare(0.1),loss:lossShare(0.25),fuel:fuelTarget(kind:kind,week:week,minutes:minutes))
+                }
+                return make("Uphill endurance",.hike,minutes,"Incline treadmill 10-15% or stepper at easy aerobic effort; hike rather than forcing pace, hands on knees or poles on steep grades. Count machine vertical toward the target. Descent must come from outdoor sessions — gym climbing alone leaves a gap.",phase,gain:gainShare(0.2),loss:lossShare(0.1),fuel:fuelTarget(kind:kind,week:week,minutes:minutes))
+            }
+            return make("Easy run",.run,dose(0.23),"Conversational effort, no speed target.",phase,gain:trail ? gainShare(0.15) : nil,loss:trail ? lossShare(0.15) : nil)
+        case 4:
+            if taper { return make("Rest",.rest,0,"Rest before the weekend. In the final three weeks, short heat exposure (overdressed easy movement or sauna) only if already practised and never stacked with hard sessions.",phase) }
+            if let until = s.crossTrainingUntil, d <= Days.day(until) {
+                return make("Easy cross-training",.cross,25,"Easy swim, cycling or boxing while access lasts (to late February 2027). Keep it genuinely easy before the long session; skip if tired. Cross-training replaces easy volume only, never the long or vertical work.",phase)
+            }
+            if deload || afterPause || afterPeriod {
+                return make("Rest or gentle walk",.rest,0,"No second strength session this week.",phase)
+            }
+            return make("Strength B — single-leg durability",.strength,40,"Second weekly strength session: split squat, single-leg RDL, step-ups, eccentric calf and step-down work, trunk/hip accessories, 2-4 sets, RPE 6-8 and finish fresh — tomorrow is the long session. Follow physio guidance over this template.",phase)
         case 5:
-            let long = dose(0.40,cap:kind == .marathon ? 180 : kind == .half ? 150 : 240)
-            return make(trail ? "Long trail / hike-run" : "Long easy run",trail ? .trail : .run,long,"Easy time on feet, practice kit and fueling. Walk steep climbs; descend gently. Stop if pain changes gait." + ((kind == .ultra100 || kind == .ultra100M) && week%4==2 && !taper ? " Include safe headlamp practice on a familiar route with a companion if appropriate." : ""),phase)
+            var long = dose(0.40,cap:kind == .marathon ? 180 : kind == .half ? 150 : kind == .ultra50 ? 330 : kind == .ultra100 ? 360 : kind == .ultra100M ? 420 : 240)
+            var guardrailNote = ""
+            if let cap = longRunCap(s, before: d), long > cap {
+                long = max(30, cap)
+                guardrailNote = " Capped near 1.10x your longest run of the last 30 days — progress duration gradually rather than spiking."
+            }
+            let detail = (trail
+                ? "Long time on feet with climbing: walk steep ascents with purpose, descend gently and technically, practise poles, kit and race fuelling. Stop if pain changes gait."
+                : "Easy long run, practise kit and fuelling. Stop if pain changes gait.")
+                + fuelNote(long) + guardrailNote
+                + ((kind == .ultra100 || kind == .ultra100M) && week%4==2 && !taper ? " Include safe headlamp practice on a familiar route with a companion if appropriate." : "")
+            return make(trail ? "Long trail / hike-run" : "Long easy run",trail ? .trail : .run,long,detail,phase,gain:gainShare(trail ? 0.45 : 0.2),loss:lossShare(trail ? 0.45 : 0.2),fuel:fuelTarget(kind:kind,week:week,minutes:long))
         default:
             if taper || deload || afterPause { return make("Rest or gentle walk",.rest,0,"No back-to-back load this week.",phase) }
-            return make(trail ? "Easy hike / run-walk" : "Easy recovery run",trail ? .hike : .run,dose(0.15),"Keep this very easy; optional after a difficult long session. Skip if not recovered.",phase)
+            // Back-to-back day 2 in the specific block: every third weekend,
+            // within 12 weeks of a trail target, at 40-60% of Saturday.
+            let backToBack = trail && left <= 84 && week % 3 == 2 && !afterPeriod
+            if backToBack {
+                let minutes = dose(0.20)
+                return make("Back-to-back endurance",.hike,minutes,"Second long day on tired legs: easy hike/run-walk, rolling terrain, keep effort conversational and eat well before, during and after. Monday is full rest." + fuelNote(minutes),phase,gain:gainShare(0.15),loss:lossShare(0.15),fuel:fuelTarget(kind:kind,week:week,minutes:minutes))
+            }
+            return make(trail ? "Easy hike / run-walk" : "Easy recovery run",trail ? .hike : .run,dose(0.15),"Keep this very easy; optional after a difficult long session. Skip if not recovered.",phase,gain:trail ? gainShare(0.1) : nil,loss:trail ? lossShare(0.1) : nil)
         }
     }
     static func schedule(_ s: PlanState, from: Date, days: Int, today: Date) -> [Session] {
@@ -204,14 +507,30 @@ enum Planner {
 struct CloudPlan: Codable, Equatable {
     var races: [Race]; var pauses: [Pause]; var manualPeriods: [Date]; var restDays: Int
     var baseline: Int; var anchor: Date; var edits: [String:Edit]; var done: Set<String>; var painHold: Bool
+    // Added later; optional in the payload so older cloud documents decode
+    // here and older installed apps ignore these keys entirely.
+    var stoneRecords: [StoneRecord]? = nil
+    var targetStones: Int? = nil
+    var mobilityBoost: Bool? = nil
+    var ferritinChecked: Date? = nil
+    var crossTrainingUntil: Date? = nil
     init(_ s: PlanState) {
         races=s.races; pauses=s.pauses; manualPeriods=s.manualPeriods; restDays=s.restDays
         baseline=s.baseline; anchor=s.anchor; edits=s.edits; done=s.done; painHold=s.painHold
+        stoneRecords=s.stoneRecords; targetStones=s.targetStones
+        mobilityBoost=s.mobilityBoost; ferritinChecked=s.ferritinChecked
+        crossTrainingUntil=s.crossTrainingUntil
     }
-    // Apply onto local state, preserving device-local fields.
+    // Apply onto local state, preserving device-local fields. Absent newer
+    // fields (older cloud document) keep the local values.
     func applied(to s: PlanState) -> PlanState {
         var out=s; out.races=races; out.pauses=pauses; out.manualPeriods=manualPeriods; out.restDays=restDays
         out.baseline=baseline; out.anchor=anchor; out.edits=edits; out.done=done; out.painHold=painHold
+        if let stoneRecords { out.stoneRecords=stoneRecords }
+        if let targetStones { out.targetStones=targetStones }
+        if let mobilityBoost { out.mobilityBoost=mobilityBoost }
+        if let ferritinChecked { out.ferritinChecked=ferritinChecked }
+        if let crossTrainingUntil { out.crossTrainingUntil=crossTrainingUntil }
         return out
     }
 }

@@ -68,4 +68,30 @@ final class PlannerTests: XCTestCase {
             RaceKind.self, from: Data("\"Future kind\"".utf8))
         XCTAssertEqual(kind, .marathon)
     }
+
+    func testVerticalAndFuellingBudgets() {
+        XCTAssertEqual(Planner.weeklyVertical(kind: .ultra50, race: nil, week: 20,
+                                              deload: false, taper: false, daysLeft: 60), 3200)
+        XCTAssertEqual(Planner.fuelTarget(kind: .ultra50, week: 16, minutes: 240), 90)
+        XCTAssertNil(Planner.fuelTarget(kind: .ultra50, week: 16, minutes: 60))
+    }
+
+    func testStoneFreshnessAndIndex() {
+        var state = PlanState()
+        state.stoneRecords = [StoneRecord(eventName: "Eryri 25K",
+                                          date: Days.date("2027-05-16"),
+                                          category: .k20, stones: 1)]
+        XCTAssertEqual(Planner.bankedStones(state), 1)
+        XCTAssertEqual(Planner.freshStones(state, at: Days.date("2028-08-26")), 1)
+        XCTAssertEqual(Planner.freshStones(state, at: Days.date("2030-01-01")), 0)
+        XCTAssertTrue(Planner.indexValid(state, category: .k20, at: Days.date("2028-08-26")))
+        XCTAssertFalse(Planner.indexValid(state, category: .k100, at: Days.date("2028-08-26")))
+    }
+
+    func testOldStateDecodesWithDefaults() throws {
+        let old = Data(#"{"races":[],"baseline":140}"#.utf8)
+        let decoded = try JSONDecoder().decode(PlanState.self, from: old)
+        XCTAssertEqual(decoded.targetStones, 10)
+        XCTAssertTrue(decoded.stoneRecords.isEmpty)
+    }
 }
