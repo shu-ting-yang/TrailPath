@@ -1,0 +1,47 @@
+# Automatic checks for TrailPath.
+# Runs on every push to main and on every pull request, so breakage is
+# caught on GitHub before the app is built in Xcode on the MacBook.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The checks only read the repository.
+permissions:
+  contents: read
+
+# If new commits land while checks are running, cancel the stale run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  planner-tests:
+    name: Planner tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Tests/main.swift aborts with fatalError on the first failed check,
+      # so a failing test makes this step (and the job) fail.
+      - name: Compile and run planner tests
+        run: |
+          swiftc TrailPath/Plan.swift Tests/main.swift -o /tmp/trailpath-tests
+          /tmp/trailpath-tests
+
+  app-build:
+    name: Build app (iOS Simulator)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Compile-only check of the full app target (including
+      # Integrations.swift and TrailPathApp.swift). Signing is disabled:
+      # CI never installs the app, it only proves it builds.
+      - name: Build TrailPath for iOS Simulator
+        run: |
+          xcodebuild build \
+            -project TrailPath.xcodeproj \
+            -scheme TrailPath \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
