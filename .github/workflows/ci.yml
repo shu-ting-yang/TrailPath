@@ -47,9 +47,11 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
       - name: Run Xcode unit tests
         run: |
+          UDID=$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | grep -oE '[0-9A-Fa-f-]{36}')
+          echo "Using simulator UDID: $UDID"
+          xcrun simctl list devices available
           xcodebuild test \
-          -project TrailPath.xcodeproj \
-          -scheme TrailPath \
-          -destination 'platform=iOS Simulator,name=iPhone 16' \
-          CODE_SIGNING_ALLOWED=NO
-
+            -project TrailPath.xcodeproj \
+            -scheme TrailPath \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            CODE_SIGNING_ALLOWED=NO
