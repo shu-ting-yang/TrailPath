@@ -57,7 +57,7 @@ import Security
     // MARK: Cloud plan sync (private Worker in the owner's Cloudflare account)
     // The token is set by the owner as the Worker's SYNC_TOKEN secret and entered
     // once here; it is stored in the Keychain, never in plan state or UserDefaults.
-    static let syncEndpoint = URL(string:"https://trailpath-sync.trailpath-shuting.workers.dev/state")!
+    static let syncEndpoint = URL(string:"https://trailpath-sync.pages.dev/state")!
     @Published var syncStatus = "Cloud sync not set up."
     @Published var syncConflict = false
     var syncVersion: Int { get { UserDefaults.standard.integer(forKey:"syncVersion") } set { UserDefaults.standard.set(newValue,forKey:"syncVersion") } }
@@ -80,7 +80,7 @@ import Security
         do {
             let (data,response)=try await URLSession.shared.data(for:get)
             guard let http=response as? HTTPURLResponse else { syncStatus="Cloud sync failed: no response."; return }
-            if http.statusCode==401 { syncStatus="Cloud sync rejected the token. Check it matches the Worker's SYNC_TOKEN secret."; return }
+            if http.statusCode==401 { syncStatus="Cloud sync rejected the token. Check it matches the server's SYNC_TOKEN secret."; return }
             if http.statusCode==503 { syncStatus="Cloud sync token is not configured on the server yet."; return }
             guard http.statusCode==200 else { syncStatus="Cloud sync failed (HTTP \(http.statusCode)). Local plan unchanged."; return }
             let remote=try JSONDecoder().decode(SyncDocument.self,from:data)
