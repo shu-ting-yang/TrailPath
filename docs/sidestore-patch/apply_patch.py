@@ -1,29 +1,48 @@
 #!/usr/bin/env python3
-"""Minimal sign-in identity patch for SideSign (SideStore submodule).
-Only changes GrandSlam authentication identity headers:
-- adds X-Apple-Client-App-Name / X-Apple-I-Client-Bundle-Id (fixes -20970)
-- normalises client info <macOS; -> <Mac OS X; (fixes 503)
-- placeholder serial C02000000000 when serial empty/0 (helps -29004)
-No credential handling, endpoints, or storage are changed.
+"""Sign-in identity + auto-retry patch for SideStore/SideSign.
+
+Apple's 25 Dec 2026 GrandSlam change refuses most new anisette
+identities (-20970 / -29004 / -332000) before checking the password.
+This patch, auth-only:
+1. SideSign Authentication.swift: app-identity headers + "capp" in cpd,
+   placeholder serial C02000000000, <macOS; -> <Mac OS X; normalisation.
+2. SideStore AnisetteConfigManager.swift: provision identities with a
+   client-info Apple accepts (<Mac OS X;26.2.2;25C56>) and serial
+   C02000000000, so provisioning and sign-in present the same identity.
+3. SideStore SignInOperation.swift: on identity refusal, clear the
+   stored identifier + adi blob, rotate to the next anisette server,
+   provision a fresh identity and retry, up to 20 attempts. Stops
+   immediately on wrong password, lockout/rate-limit, 2FA errors or
+   cancellation. No new endpoints, no credential handling changes.
 """
 import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-s = p.read_text()
-orig = s
-# 1. serial fallback in client dictionary (cpd)
-s = s.replace(
-    '"X-Apple-I-SRL-NO": anisetteData.serialNumber,',
-    '"X-Apple-I-SRL-NO": (anisetteData.serialNumber.isEmpty || anisetteData.serialNumber == "0") ? "C02000000000" : anisetteData.serialNumber,',
-    1)
-# 2. GrandSlam request headers
-old = '''        let headers: [String: String] = [
+
+auth_path = pathlib.Path(sys.argv[1])
+root = auth_path.parents[4]  # sidestore-src/
+assert (root / "SideStore").is_dir(), f"unexpected layout: {root}"
+
+def patch(path, pairs):
+    s = path.read_text()
+    orig = s
+    for old, new in pairs:
+        assert old in s, f"pattern not found in {path.name}: {old[:80]!r} - upstream changed, re-audit"
+        s = s.replace(old, new, 1)
+    assert s != orig
+    path.write_text(s)
+    print("patched:", path)
+
+# 1. SideSign GrandSlam identity
+patch(auth_path, [
+    ('"X-Apple-I-SRL-NO": anisetteData.serialNumber,',
+     '"X-Apple-I-SRL-NO": (anisetteData.serialNumber.isEmpty || anisetteData.serialNumber == "0") ? "C02000000000" : anisetteData.serialNumber,\n            "capp": "SideStore",'),
+    ('''        let headers: [String: String] = [
             "Content-Type": "text/x-xml-plist",
             "X-MMe-Client-Info": anisetteData.clientInfo,
             "Accept": "*/*",
             "User-Agent": h.grandSlam.userAgent,
             "Connection": "close"
-        ]'''
-new = '''        let headers: [String: String] = [
+        ]''',
+     '''        let headers: [String: String] = [
             "Content-Type": "text/x-xml-plist",
             "X-MMe-Client-Info": anisetteData.clientInfo.replacingOccurrences(of: "<macOS;", with: "<Mac OS X;"),
             "X-Apple-Client-App-Name": "SideStore",
@@ -32,9 +51,87 @@ new = '''        let headers: [String: String] = [
             "Accept": "*/*",
             "User-Agent": h.grandSlam.userAgent,
             "Connection": "close"
-        ]'''
-assert old in s, "GrandSlam headers block not found - upstream changed, re-audit patch"
-s = s.replace(old, new, 1)
-assert s != orig
-p.write_text(s)
-print("patch applied:", p)
+        ]'''),
+])
+
+# 2. Provision with accepted client-info + serial
+patch(root / "SideStore/Core/Anisette/AnisetteConfigManager.swift", [
+    ('''        return AnisetteRequestHeaders().with {
+            $0.clientInfo = config.clientInfo.isEmpty ? AppConstants.Anisette.defaultClientInfo : config.clientInfo''',
+     '''        return AnisetteRequestHeaders().with {
+            // Patched: Apple refuses identities provisioned with newer
+            // client-info strings (-29004); 26.2.2 is accepted.
+            $0.clientInfo = "<MacBookPro17,1> <Mac OS X;26.2.2;25C56> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"'''),
+    ('''            if let serial = config.customSerialNumber, !serial.isEmpty { $0.serialNumber = serial }''',
+     '''            $0.serialNumber = (config.customSerialNumber?.isEmpty == false) ? config.customSerialNumber! : "C02000000000"'''),
+])
+
+# 3. Auto-retry with fresh identity on refusal
+old_signin = '''    private func signIn(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
+        self.appleIDEmailAddress = appleID
+        
+        let anisetteData = try await self.getAnisetteData()
+        let handler = self.signInHandler
+        
+        let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
+
+        let (account, session) = try await AuthManager.shared.signIn('''
+new_signin = '''    private func signIn(appleID: String, password: String) async throws -> (ALTAccount, ALTAppleAPISession) {
+        self.appleIDEmailAddress = appleID
+        let handler = self.signInHandler
+        let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
+
+        // Patched: Apple refuses most new anisette identities since
+        // 25 Dec 2026 (-20970/-29004/-332000) before checking the
+        // password. Retry with a fresh identity, rotating servers.
+        // Any other error (wrong password, lockout, 2FA, cancel)
+        // stops immediately.
+        var lastError: Error?
+        for attempt in 1...20 {
+            if self.isCancelled { throw OperationError.cancelled }
+            if attempt > 1 {
+                AnisetteConfigManager.shared.anisetteIdentifier = nil
+                AnisetteConfigManager.shared.anisetteAdiBlob = nil
+                SideSign.AnisetteDataManager.shared.clearCache()
+                let servers = await AnisetteServersManager.shared.getActiveServerURLs()
+                if servers.count > 1,
+                   let idx = servers.firstIndex(of: UserDefaults.standard.menuAnisetteURL) {
+                    UserDefaults.standard.menuAnisetteURL = servers[(idx + 1) % servers.count]
+                }
+                debugLog("[SignInOperation] Identity refused; fresh identity attempt \\(attempt)/20")
+            }
+            do {
+                let anisetteData = try await self.getAnisetteData()
+                let (account, session) = try await AuthManager.shared.signIn('''
+# The original body after AuthManager.shared.signIn(...) is reused;
+# close the do/catch after its closing parenthesis.
+old_tail = '''            verificationHandler: { request in
+                try await handler.verificationCode(for: request)
+            }
+        )
+        
+        AuthManager.shared.adsid = session.dsid'''
+new_tail = '''            verificationHandler: { request in
+                try await handler.verificationCode(for: request)
+            }
+                )
+                AuthManager.shared.adsid = session.dsid'''
+old_return = '''        AuthManager.shared.currentAppleID = appleID
+        AuthManager.shared.password = password
+        
+        return (account, session)
+    }'''
+new_return = '''                AuthManager.shared.currentAppleID = appleID
+                AuthManager.shared.password = password
+                return (account, session)
+            } catch let error as ServerError {
+                guard case .underlyingError(let code, _) = error,
+                      [-20970, -29004, -332000].contains(code) else { throw error }
+                lastError = error
+            }
+        }
+        throw lastError ?? OperationError.cancelled
+    }'''
+patch(root / "SideStore/Core/Operations/StandaloneOperations/SignInOperation.swift",
+      [(old_signin, new_signin), (old_tail, new_tail), (old_return, new_return)])
+print("all patches applied")
