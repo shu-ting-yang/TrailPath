@@ -4,9 +4,16 @@ import Foundation
 enum Days {
     static var cal: Calendar { var c = Calendar(identifier: .gregorian); c.firstWeekday = 2; return c }
     static func day(_ d: Date) -> Date { cal.startOfDay(for: d) }
-    static func add(_ d: Date, _ n: Int) -> Date { cal.date(byAdding: .day, value: n, to: day(d))! }
+    static func add(_ d: Date, _ n: Int) -> Date {
+        // Adding whole days to a civil date cannot fail in practice; fall
+        // back to the same day rather than crashing if it ever does.
+        cal.date(byAdding: .day, value: n, to: day(d)) ?? day(d)
+    }
     static func between(_ a: Date, _ b: Date) -> Int { cal.dateComponents([.day], from: day(a), to: day(b)).day ?? 0 }
-    static func key(_ d: Date) -> String { let p = cal.dateComponents([.year,.month,.day], from: d); return String(format: "%04d-%02d-%02d", p.year!,p.month!,p.day!) }
+    static func key(_ d: Date) -> String {
+        let p = cal.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", p.year ?? 0, p.month ?? 0, p.day ?? 0)
+    }
     static func date(_ s: String) -> Date { let p = s.split(separator: "-").compactMap { Int($0) }; guard p.count == 3, let d = cal.date(from: DateComponents(year:p[0],month:p[1],day:p[2])) else { return day(Date()) }; return d }
     static func monday(_ d: Date) -> Date { add(d, -((cal.component(.weekday, from:d)+5)%7)) }
     static func time(_ d: Date, hour: Int = 7, minute: Int = 0) -> Date { cal.date(bySettingHour:hour, minute:minute, second:0, of:day(d)) ?? day(d) }
