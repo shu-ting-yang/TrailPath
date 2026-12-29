@@ -66,4 +66,16 @@ check(syncDecision(localVersion:2,dirty:false,remote:SyncDocument(version:3,upda
 check(syncDecision(localVersion:2,dirty:true,remote:SyncDocument(version:3,updatedAt:nil,state:cloud)) == .conflict,"newer cloud plus local edits conflicts, never overwrites")
 check(syncDecision(localVersion:2,dirty:true,remote:SyncDocument(version:2,updatedAt:nil,state:cloud)) == .push,"local edits push when cloud unchanged")
 check(syncDecision(localVersion:2,dirty:false,remote:SyncDocument(version:2,updatedAt:nil,state:cloud)) == .inSync,"same version and clean is in sync")
+// Half marathon tune-up (Cambridge 3 weeks before Paris)
+check(RaceKind.half.taper==5 && RaceKind.half.recovery==5,"half marathon short taper and recovery")
+var hs=PlanState(); hs.races=[Race(name:"Cambridge Half",kind:.half,start:Days.date("2027-03-14"),end:Days.date("2027-03-14")),Race(name:"Paris Marathon",kind:.marathon,start:Days.date("2027-04-04"),end:Days.date("2027-04-04"))]
+func hsession(_ key:String)->Session { Planner.session(Days.date(key),hs,today:today) }
+check(hsession("2027-03-14").title=="Cambridge Half","Cambridge Half fixed race date")
+check(hsession("2027-03-10").phase=="Taper","Cambridge Half mini taper")
+check(hsession("2027-03-15").sport == .rest && hsession("2027-03-16").sport == .rest,"two easy/rest days after half")
+check(hsession("2027-03-20").phase != "Post-event recovery","no marathon-length recovery block after half")
+check(hsession("2027-03-27").phase=="Taper","Paris taper follows half")
+check(!Planner.warnings(hs,today:today).contains{$0.contains("Paris Marathon: only")},"tune-up half does not restart Paris build clock")
+check((try! JSONDecoder().decode(RaceKind.self,from:Data("\"Half marathon\"".utf8))) == .half,"half marathon kind decodes")
+check((try! JSONDecoder().decode(RaceKind.self,from:Data("\"Future kind\"".utf8))) == .marathon,"unknown future race kind decodes tolerantly")
 print("\n\(n) checks passed.")
