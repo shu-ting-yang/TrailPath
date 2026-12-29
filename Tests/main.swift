@@ -78,4 +78,69 @@ check(hsession("2027-03-27").phase=="Taper","Paris taper follows half")
 check(!Planner.warnings(hs,today:today).contains{$0.contains("Paris Marathon: only")},"tune-up half does not restart Paris build clock")
 check((try! JSONDecoder().decode(RaceKind.self,from:Data("\"Half marathon\"".utf8))) == .half,"half marathon kind decodes")
 check((try! JSONDecoder().decode(RaceKind.self,from:Data("\"Future kind\"".utf8))) == .marathon,"unknown future race kind decodes tolerantly")
+// OCC training improvements
+var occ=PlanState()
+occ.races=[Race(name:"Eryri 25K",kind:.trail25,start:Days.date("2027-05-16"),end:Days.date("2027-05-16")),
+           Race(name:"UTMB OCC",kind:.ultra50,start:Days.date("2028-08-26"),end:Days.date("2028-08-26"))]
+occ.races[1].distanceKm=60; occ.races[1].elevationGain=3500; occ.races[1].elevationLoss=3500
+occ.races[1].utmbCategory = .k50; occ.races[1].stonesAwarded=0
+check((occ.races[1].kmEffort ?? 0)==95,"OCC km-effort is 95")
+check(Planner.weeklyVertical(kind:.ultra50,race:occ.races[1],week:20,deload:false,taper:false,daysLeft:60)==2650,"OCC peak weekly vertical about 75% of race gain")
+check(Planner.weeklyVertical(kind:.ultra50,race:nil,week:20,deload:false,taper:false,daysLeft:60)==3200,"generic 50K peak weekly vertical")
+check(Planner.weeklyVertical(kind:.ultra50,race:nil,week:20,deload:true,taper:false,daysLeft:60)<3200,"deload reduces vertical budget")
+check(Planner.fuelTarget(kind:.ultra50,week:0,minutes:120)==50,"fuelling starts at 50 g/h")
+check(Planner.fuelTarget(kind:.ultra50,week:16,minutes:240)==90,"fuelling gut-trains to 90 g/h for OCC")
+check(Planner.fuelTarget(kind:.marathon,week:20,minutes:180)==75,"marathon fuelling ceiling 75 g/h")
+check(Planner.fuelTarget(kind:.ultra50,week:16,minutes:60)==nil,"short sessions carry no fuelling target")
+func osession(_ key:String)->Session { Planner.session(Days.date(key),occ,today:today) }
+// 2028-07-08 is a Saturday in the specific block; the following Sunday
+// pattern depends on build week, so scan the final 12 weeks for the
+// prescribed session types instead of pinning one date.
+let specific=(0..<84).map{osession(Days.key(Days.add(Days.date("2028-06-03"),$0)))}
+check(specific.contains{$0.title=="Back-to-back endurance"},"back-to-back long days prescribed in specific block")
+check(specific.contains{$0.title=="Downhill technique"},"downhill/eccentric session prescribed")
+check(specific.contains{$0.title=="Hill threshold"},"hill threshold quality session prescribed")
+check(specific.contains{$0.title.hasPrefix("Strength A")},"heavy single-leg strength session A")
+check(specific.contains{$0.title.hasPrefix("Strength B")},"second weekly strength session B")
+check(specific.contains{($0.verticalGain ?? 0)>0 && ($0.verticalLoss ?? 0)>0},"sessions carry vertical gain and loss budgets")
+check(specific.contains{($0.fuelGramsPerHour ?? 0)>=70},"long sessions carry fuelling targets")
+// Friday cross-training only while swim/boxing access lasts
+var paris=PlanState(); paris.races=[Race(name:"Paris Marathon",kind:.marathon,start:Days.date("2027-04-04"),end:Days.date("2027-04-04"))]
+check(Planner.session(Days.date("2027-02-19"),paris,today:today).title=="Easy cross-training","Friday cross-training while access lasts")
+check(Planner.session(Days.date("2027-03-05"),paris,today:today).title.hasPrefix("Strength B"),"Friday becomes second strength after access ends")
+// Long-run guardrail with confirmed history
+var guarded=PlanState(); guarded.activityHistoryConfirmed=true
+guarded.activities=[Activity(id:"health-long",start:Days.date("2027-01-02"),minutes:100,km:15,elevation:100,hr:nil,sport:.run,title:"Run",source:"Apple Health")]
+check(Planner.longRunCap(guarded,before:Days.date("2027-01-09"))==110,"long-run cap is 1.10x longest of last 30 days")
+guarded.activityHistoryConfirmed=false
+check(Planner.longRunCap(guarded,before:Days.date("2027-01-09"))==nil,"guardrail needs confirmed history")
+// Stones / Index / lottery
+var stones=PlanState()
+stones.races=[Race(name:"UTMB OCC",kind:.ultra50,start:Days.date("2028-08-26"),end:Days.date("2028-08-26"))]
+stones.races[0].stonesAwarded=0
+stones.stoneRecords=[StoneRecord(eventName:"Eryri 25K",date:Days.date("2027-05-16"),category:.k20,stones:1),
+                     StoneRecord(eventName:"Val d'Aran 50K",date:Days.date("2027-07-10"),category:.k50,stones:4,isMajor:true)]
+check(Planner.bankedStones(stones)==5,"banked stones sum records")
+check(Planner.freshStones(stones,at:Days.date("2028-08-26"))==5,"stones fresh within 24 months")
+check(Planner.freshStones(stones,at:Days.date("2030-01-01"))==0,"freshness expires after 24 months, bank does not")
+check(Planner.bankedStones(stones)==5,"bank persists after freshness expiry")
+check(Planner.indexValid(stones,category:.k20,at:Days.date("2028-08-26")),"20K Index valid for OCC")
+check(!Planner.indexValid(stones,category:.k100,at:Days.date("2028-08-26")),"no 100K Index without 100K finish")
+check(Planner.warnings(stones,today:today).contains{$0.contains("Lottery bank")},"lottery bank warning below target")
+check(Planner.warnings(stones,today:today).contains{$0.contains("ferritin")},"ferritin readiness prompt")
+check(Planner.warnings(stones,today:today).contains{$0.contains("Fuelling gate")},"fuelling readiness gate, no deficit")
+var noStones=PlanState(); noStones.races=stones.races
+check(Planner.warnings(noStones,today:today).contains{$0.contains("no Running Stone")},"missing fresh stone warning")
+check(Planner.warnings(noStones,today:today).contains{$0.contains("no valid 20K UTMB Index")},"missing Index warning")
+// Tolerant decoding: old local state and old cloud document still load
+let oldState=Data(#"{"races":[],"pauses":[],"periodStarts":[],"manualPeriods":[],"restDays":4,"baseline":140,"activityHistoryConfirmed":false,"anchor":0,"activities":[],"edits":{},"done":[],"calendarID":"","published":{},"painHold":false}"#.utf8)
+let decodedOld=try JSONDecoder().decode(PlanState.self,from:oldState)
+check(decodedOld.stoneRecords.isEmpty && decodedOld.targetStones==10,"old local state decodes with new-field defaults")
+let oldCloud=Data(#"{"races":[],"pauses":[],"manualPeriods":[],"restDays":4,"baseline":140,"anchor":0,"edits":{},"done":[],"painHold":false}"#.utf8)
+let decodedCloud=try JSONDecoder().decode(CloudPlan.self,from:oldCloud)
+check(decodedCloud.stoneRecords==nil && decodedCloud.applied(to:stones).stoneRecords.count==2,"old cloud document preserves local stone records")
+let newCloud=CloudPlan(stones)
+let roundTrip=try JSONDecoder().decode(CloudPlan.self,from:JSONEncoder().encode(newCloud))
+check(roundTrip.stoneRecords?.count==2 && roundTrip.targetStones==10,"new cloud fields round trip")
+
 print("\n\(n) checks passed.")
