@@ -359,6 +359,65 @@ enum Planner {
         if s.painHold { results.append("Pain / recovery hold is active. No running or racing is recommended until symptoms settle and you are cleared when needed.") }
         return results
     }
+
+    // MARK: Goal progress (simple, honest: time through the build and
+    // sessions done/matched so far — never an invented readiness score)
+    struct GoalProgress: Equatable {
+        var fraction: Double          // 0...1 through build to event start
+        var weeksRemaining: Int
+        var buildWeek: Int            // 1-based, clamped to totalBuildWeeks
+        var totalBuildWeeks: Int
+        var phaseLabel: String        // Not started / Build / Taper / Event / Recovery / Completed / Past
+        var sessionsDone: Int         // past build sessions marked done or matched
+        var sessionsSoFar: Int        // past build sessions prescribed
+    }
+    static func goalProgress(_ race: Race, _ s: PlanState, today: Date) -> GoalProgress {
+        let t = Days.day(today), start = Days.day(race.start), end = Days.day(race.end)
+        let prev = s.races.filter { $0.id != race.id && Days.day($0.end) < start }
+            .max(by: { $0.end < $1.end })
+        // Same build-clock rule as warnings/session: a tune-up half does
+        // not restart the next build; other events start after recovery.
+        let buildStart = prev?.kind == .half ? s.anchor
+            : max(s.anchor, prev.map { Days.add($0.end, $0.kind.recovery + 1) } ?? s.anchor)
+        let totalDays = max(1, Days.between(buildStart, start))
+        let elapsed = min(max(0, Days.between(buildStart, t)), totalDays)
+        let totalWeeks = max(1, (totalDays + 6) / 7)
+        let phase: String
+        if race.completed { phase = "Completed" }
+        else if t > end { phase = "Past — mark completed if you finished" }
+        else if t >= start { phase = "Event" }
+        else if t < buildStart { phase = "Not started" }
+        else if Days.between(t, start) <= race.kind.taper { phase = "Taper" }
+        else { phase = "Build" }
+        // Count only sessions already prescribed (build start to yesterday,
+        // capped at event eve) so the ratio never counts the future.
+        var done = 0, soFar = 0
+        let lastCounted = min(Days.add(t, -1), Days.add(start, -1))
+        if lastCounted >= buildStart {
+            var d = buildStart
+            while d <= lastCounted {
+                let row = session(d, s, today: today)
+                if row.minutes > 0 && row.sport != .rest && !row.fixed {
+                    soFar += 1
+                    if s.done.contains(row.id) || !matches(row, s.activities).isEmpty { done += 1 }
+                }
+                d = Days.add(d, 1)
+            }
+        }
+        return GoalProgress(
+            fraction: race.completed ? 1 : Double(elapsed) / Double(totalDays),
+            weeksRemaining: max(0, (Days.between(t, start) + 6) / 7),
+            buildWeek: min(totalWeeks, max(1, elapsed / 7 + 1)),
+            totalBuildWeeks: totalWeeks,
+            phaseLabel: phase,
+            sessionsDone: done, sessionsSoFar: soFar)
+    }
+    /// Pathway stage status for the long-term 50K -> 100K -> 100M ladder.
+    static func pathwayStatus(_ kind: RaceKind, _ s: PlanState) -> String {
+        if s.races.contains(where: { $0.kind == kind && $0.completed }) { return "Done" }
+        if s.races.contains(where: { $0.kind == kind }) { return "Planned" }
+        return "Unscheduled"
+    }
     static func session(_ date: Date, _ s: PlanState, today: Date) -> Session {
         let d = Days.day(date), id = Days.key(d)
         func make(_ title: String, _ sport: Sport, _ minutes: Int, _ detail: String, _ phase: String, fixed: Bool = false, gain: Int? = nil, loss: Int? = nil, fuel: Int? = nil) -> Session {

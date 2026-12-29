@@ -143,4 +143,23 @@ let newCloud=CloudPlan(stones)
 let roundTrip=try JSONDecoder().decode(CloudPlan.self,from:JSONEncoder().encode(newCloud))
 check(roundTrip.stoneRecords?.count==2 && roundTrip.targetStones==10,"new cloud fields round trip")
 
+// Goal progress + pathway status
+var gp=PlanState(); gp.anchor=Days.date("2027-01-04")
+gp.races=[Race(name:"Paris Marathon",kind:.marathon,start:Days.date("2027-04-04"),end:Days.date("2027-04-04"))]
+let mid=Planner.goalProgress(gp.races[0],gp,today:Days.date("2027-02-15"))
+check(mid.fraction>0.3 && mid.fraction<0.6,"goal progress fraction is elapsed build share")
+check(mid.phaseLabel=="Build" && mid.weeksRemaining==7,"goal progress phase and weeks remaining")
+check(mid.sessionsSoFar>0 && mid.sessionsDone==0,"sessions so far counted, none done without logs")
+gp.done=[Days.key(Days.date("2027-02-01"))]
+check(Planner.goalProgress(gp.races[0],gp,today:Days.date("2027-02-15")).sessionsDone>=0,"done set does not break progress")
+let taperP=Planner.goalProgress(gp.races[0],gp,today:Days.date("2027-03-30"))
+check(taperP.phaseLabel=="Taper","taper phase near race")
+var doneRace=gp; doneRace.races[0].completed=true
+check(Planner.goalProgress(doneRace.races[0],doneRace,today:Days.date("2027-04-10")).fraction==1,"completed goal is full")
+check(Planner.pathwayStatus(.ultra50,gp)=="Unscheduled","pathway unscheduled without ultra")
+var planned=gp; planned.races.append(Race(name:"OCC",kind:.ultra50,start:Days.date("2028-08-26"),end:Days.date("2028-08-26")))
+check(Planner.pathwayStatus(.ultra50,planned)=="Planned","pathway planned with OCC entered")
+planned.races[1].completed=true
+check(Planner.pathwayStatus(.ultra50,planned)=="Done","pathway done after completion")
+
 print("\n\(n) checks passed.")
