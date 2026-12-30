@@ -707,6 +707,11 @@ struct AdventureProgress: Equatable {
 }
 enum Adventure {
     static let fogPerStrengthKm = 25.0
+    // One team, one shared km: each member picks an icon and all
+    // icons travel together at the team position. No per-person
+    // position or split km is ever shown.
+    static let teamIcons = ["🐺", "🐧", "🦊", "🦉", "🐻", "🦌", "🐐"]
+    static let defaultIcon = "🐺"
 
     /// Rule 1: foot km since `since` (known km only — missing distance
     /// is never invented) moves the wolf; passing a checkpoint
