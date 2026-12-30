@@ -544,16 +544,16 @@ struct AdventureMap: View {
         let n = max(2, route.waypoints.count)
         return (0..<n).map { i in
             let t = Double(i)/Double(n-1)
-            return CGPoint(x: 44 + t*(size.width-88),
-                           y: size.height/2 + sin(t*Double.pi*2.2)*size.height*0.26)
+            return CGPoint(x: 44 + CGFloat(t)*(size.width-88),
+                           y: size.height/2 + CGFloat(sin(t*Double.pi*2.2))*size.height*0.26)
         }
     }
     func position(in size: CGSize) -> CGPoint {
         let pts = points(in:size); let f = min(1,max(0,fraction))
         let scaled = f*Double(pts.count-1); let i = min(pts.count-2, Int(scaled))
         let local = scaled-Double(i)
-        return CGPoint(x: pts[i].x+(pts[i+1].x-pts[i].x)*local,
-                       y: pts[i].y+(pts[i+1].y-pts[i].y)*local)
+        return CGPoint(x: pts[i].x+(pts[i+1].x-pts[i].x)*CGFloat(local),
+                       y: pts[i].y+(pts[i+1].y-pts[i].y)*CGFloat(local))
     }
 }
 
