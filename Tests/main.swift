@@ -183,26 +183,37 @@ let restRow=Planner.session(Days.date("2026-12-28"),PlanState(),today:today)
 check(Planner.sessionStart(restRow,PlanState())==Days.day(restRow.date),"all-day rest stays all-day")
 
 
-// Adventure prototype: distance progress, props, solo finish, no penalty
-let advRoute=AdventureRoute.named("inca-trail")
-check(advRoute.distanceKm==43 && AdventureRoute.all.count>=6,"adventure routes include Brazil and world routes")
-check(AdventureRoute.all.contains{$0.region.contains("Brazil")},"a Brazil route is available")
+// Adventure: 2 rules only — foot km moves the wolf, strength clears fog.
+check(AdventureRoute.all.count==8 && AdventureRoute.all.allSatisfy{$0.distanceKm>200},"adventure routes are 8 real routes over 200 km")
+check(AdventureRoute.all.allSatisfy{$0.checkpoints.count>=6 && $0.checkpoints.first?.km==0 && $0.checkpoints.last?.km==$0.distanceKm},"checkpoints span each route")
+check(AdventureRoute.all.allSatisfy{zip($0.checkpoints,$0.checkpoints.dropFirst()).allSatisfy{$0.km<$1.km}},"checkpoint km increases along each route")
+check(AdventureRoute.named("inca-trail").id=="coast-to-coast","removed route migrates to Coast to Coast")
+check(AdventureRoute.named("camino").distanceKm==770,"camino kept at about 770 km")
+let advRoute=AdventureRoute.named("coast-to-coast")
 var advState=PlanState()
 let advActs=[
  Activity(id:"health-1",start:Days.date("2027-01-05"),minutes:60,km:10,elevation:nil,hr:nil,sport:.run,title:"Run",source:"test"),
  Activity(id:"health-2",start:Days.date("2027-01-06"),minutes:45,km:nil,elevation:nil,hr:nil,sport:.strength,title:"Strength",source:"test"),
  Activity(id:"health-3",start:Days.date("2026-12-01"),minutes:60,km:99,elevation:nil,hr:nil,sport:.run,title:"Old",source:"test"),
- Activity(id:"health-4",start:Days.date("2027-01-07"),minutes:30,km:5,elevation:nil,hr:nil,sport:.hike,title:"Hike",source:"test")]
-let adv=Adventure.progress(route:advRoute,activities:advActs,done:[],state:advState,since:Days.date("2027-01-01"),buddyKm:0,today:Days.date("2027-01-10"))
-check(adv.routeKm==15 && adv.totalKm==15,"adventure counts foot km since start only")
-check(adv.props==1 && adv.supportSessions==1,"strength session earns one prop")
-check(!adv.finished && adv.remainingKm==28,"adventure remaining distance")
-check(adv.nextWaypoint != nil,"adventure next waypoint shown")
-let advBuddy=Adventure.progress(route:advRoute,activities:advActs,done:[],state:advState,since:Days.date("2027-01-01"),buddyKm:28,today:Days.date("2027-01-10"))
-check(advBuddy.finished && advBuddy.fraction==1,"buddy distance can complete route")
-let advSolo=Adventure.progress(route:advRoute,activities:[Activity(id:"health-9",start:Days.date("2027-01-05"),minutes:300,km:43,elevation:nil,hr:nil,sport:.trail,title:"Long",source:"test")],done:[],state:advState,since:Days.date("2027-01-01"),buddyKm:0,today:Days.date("2027-01-10"))
-check(advSolo.finished,"route is solo-completable without buddy")
-let advRest=Adventure.progress(route:advRoute,activities:advActs,done:[],state:advState,since:Days.date("2027-01-01"),buddyKm:0,today:Days.date("2027-03-01"))
-check(advRest.totalKm==adv.totalKm,"resting loses no adventure progress")
+ Activity(id:"health-4",start:Days.date("2027-01-07"),minutes:30,km:5,elevation:nil,hr:nil,sport:.hike,title:"Hike",source:"test"),
+ Activity(id:"health-5",start:Days.date("2027-01-08"),minutes:30,km:nil,elevation:nil,hr:nil,sport:.cross,title:"Swim",source:"test")]
+let adv=Adventure.progress(route:advRoute,activities:advActs,done:[],state:advState,since:Days.date("2027-01-01"),today:Days.date("2027-01-10"))
+check(adv.kmDone==15,"adventure counts foot km since start only")
+check(adv.strengthSessions==1,"only strength clears fog, cross-training does not")
+check(adv.revealedKm==Adventure.fogStartKm+Adventure.fogPerStrengthKm,"one strength session clears 25 km of fog")
+check(adv.unlockedCount==1,"start checkpoint unlocked, next still locked at 15 km")
+let advNoStrength=Adventure.progress(route:advRoute,activities:[advActs[0]],done:[],state:advState,since:Days.date("2027-01-01"),today:Days.date("2027-01-10"))
+check(advNoStrength.revealedKm==Adventure.fogStartKm,"fog starts at 50 km with no strength")
+let advMany=Adventure.progress(route:AdventureRoute.named("larapinta"),activities:(0..<20).map{Activity(id:"s\($0)",start:Days.date("2027-01-05"),minutes:30,km:nil,elevation:nil,hr:nil,sport:.strength,title:"S",source:"test")},done:[],state:advState,since:Days.date("2027-01-01"),today:Days.date("2027-01-10"))
+check(advMany.revealedKm==231,"revealed km clamps to route length")
+let advRest=Adventure.progress(route:advRoute,activities:advActs,done:[],state:advState,since:Days.date("2027-01-01"),today:Days.date("2027-03-01"))
+check(advRest.kmDone==adv.kmDone && advRest.revealedKm==adv.revealedKm,"resting loses no adventure progress")
+let advFinish=Adventure.progress(route:advRoute,activities:[Activity(id:"health-9",start:Days.date("2027-01-05"),minutes:900,km:299,elevation:nil,hr:nil,sport:.trail,title:"Long",source:"test"),Activity(id:"health-10",start:Days.date("2027-01-06"),minutes:60,km:20,elevation:nil,hr:nil,sport:.run,title:"Run",source:"test")],done:[],state:advState,since:Days.date("2027-01-01"),today:Days.date("2027-01-10"))
+check(advFinish.finished && advFinish.fraction==1 && advFinish.unlockedCount==advRoute.checkpoints.count,"route finishes and unlocks every checkpoint")
+let advStart=Adventure.position(route:advRoute,km:-5)
+let advEnd=Adventure.position(route:advRoute,km:9999)
+check(advStart.lat==54.49 && advEnd.lon == -0.53,"wolf position clamps to route ends")
+let advMid=Adventure.position(route:advRoute,km:12)
+check(advMid.lat>54.49 && advMid.lat<54.53 && advMid.lon > -3.59 && advMid.lon < -3.43,"wolf position interpolates between checkpoints")
 
 print("\n\(n) checks passed.")

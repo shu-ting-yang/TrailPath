@@ -627,82 +627,132 @@ func syncDecision(localVersion: Int, dirty: Bool, remote: SyncDocument) -> SyncD
     return .conflict                                            // cloud went backwards (e.g. reset): never auto-overwrite
 }
 
-// MARK: - Adventure (prototype, removable)
-// A laid-back gamified tab, deliberately decoupled from planning: it only
-// reads imported activities / done marks and never changes the plan, goals
-// or calendar. Removing the tab + this section removes the feature.
-// No deadline, streak, leaderboard or penalty: rest never loses progress,
-// and one person can finish every route alone. A buddy's distance is an
-// optional local-only addition, never required and never shared by the app.
+// MARK: - Adventure (removable, visual only)
+// Two rules, read-only: run/hike km moves the wolf along a real route;
+// each completed strength session clears fog ahead. It only reads
+// imported activities / done marks and never changes the plan, goals
+// or calendar. No deadline, streak, leaderboard or penalty: rest
+// loses nothing. Deleting the tab + this section removes the feature.
+// Checkpoint coordinates are real places on each route (2 dp, checked
+// against public sources 2026-12-30); km-along values are approximate.
+struct AdventureCheckpoint: Identifiable, Equatable {
+    var name: String; var km: Double; var lat: Double; var lon: Double
+    var id: String { name }
+    init(_ name: String, _ km: Double, _ lat: Double, _ lon: Double) {
+        self.name = name; self.km = km; self.lat = lat; self.lon = lon
+    }
+}
+struct AdventurePoint: Equatable { var lat: Double; var lon: Double }
 struct AdventureRoute: Identifiable, Equatable {
-    var id: String; var name: String; var region: String
-    var distanceKm: Double; var blurb: String; var waypoints: [String]
+    var id: String; var flag: String; var name: String
+    var distanceKm: Double; var checkpoints: [AdventureCheckpoint]
     static let all: [AdventureRoute] = [
-        .init(id:"petropolis-teresopolis", name:"Petrópolis–Teresópolis Crossing", region:"Brazil · Serra dos Órgãos",
-              distanceKm:30, blurb:"A classic Brazilian mountain crossing over granite peaks and cloud forest.",
-              waypoints:["Petrópolis trailhead","Açu shelter","Portais de Hércules","Dedo de Deus viewpoint","Teresópolis"]),
-        .init(id:"inca-trail", name:"Inca Trail", region:"Peru · Andes",
-              distanceKm:43, blurb:"Stone steps and cloud forest to Machu Picchu through the Sun Gate.",
-              waypoints:["Km 82","Wayllabamba","Dead Woman's Pass","Phuyupatamarca","Sun Gate · Machu Picchu"]),
-        .init(id:"laugavegur", name:"Laugavegur Trail", region:"Iceland · Highlands",
-              distanceKm:55, blurb:"Rainbow rhyolite hills, black desert and green valleys.",
-              waypoints:["Landmannalaugar","Hrafntinnusker","Álftavatn","Emstrur","Þórsmörk"]),
-        .init(id:"overland", name:"Overland Track", region:"Australia · Tasmania",
-              distanceKm:65, blurb:"Alpine moorland and rainforest beneath Cradle Mountain.",
-              waypoints:["Cradle Mountain","Waterfall Valley","Pelion Plains","Kia Ora","Lake St Clair"]),
-        .init(id:"tmb", name:"Tour du Mont Blanc", region:"France · Italy · Switzerland",
-              distanceKm:170, blurb:"The full circuit of the Mont Blanc massif — the real one is already on your calendar.",
-              waypoints:["Les Houches","Les Contamines","Courmayeur","Champex","Trient","Les Houches"]),
-        .init(id:"camino", name:"Camino Francés", region:"Spain · Galicia",
-              distanceKm:780, blurb:"The long, gentle classic across northern Spain. A season, not a sprint.",
-              waypoints:["Saint-Jean-Pied-de-Port","Pamplona","Burgos","León","Sarria","Santiago de Compostela"]),
+        .init(id: "larapinta", flag: "🇦🇺", name: "Larapinta", distanceKm: 231, checkpoints: [
+            .init("Alice Springs", 0, -23.70, 133.88), .init("Simpsons Gap", 25, -23.67, 133.72),
+            .init("Standley Chasm", 65, -23.72, 133.47), .init("Ellery Creek", 130, -23.78, 133.07),
+            .init("Ormiston Gorge", 180, -23.63, 132.73), .init("Redbank Gorge", 215, -23.56, 132.52),
+            .init("Mount Sonder", 231, -23.60, 132.47)]),
+        .init(id: "coast-to-coast", flag: "🇬🇧", name: "Coast to Coast", distanceKm: 306, checkpoints: [
+            .init("St Bees", 0, 54.49, -3.59), .init("Ennerdale Bridge", 24, 54.53, -3.43),
+            .init("Grasmere", 62, 54.46, -3.02), .init("Patterdale", 77, 54.53, -2.93),
+            .init("Shap", 102, 54.53, -2.68), .init("Kirkby Stephen", 134, 54.47, -2.35),
+            .init("Reeth", 152, 54.39, -1.94), .init("Richmond", 170, 54.40, -1.74),
+            .init("Ingleby Cross", 215, 54.42, -1.31), .init("Blakey Ridge", 247, 54.39, -0.97),
+            .init("Grosmont", 268, 54.44, -0.72), .init("Robin Hood's Bay", 306, 54.43, -0.53)]),
+        .init(id: "john-muir", flag: "🇺🇸", name: "John Muir Trail", distanceKm: 340, checkpoints: [
+            .init("Yosemite Valley", 0, 37.73, -119.56), .init("Tuolumne Meadows", 37, 37.87, -119.35),
+            .init("Reds Meadow", 97, 37.62, -119.08), .init("Muir Trail Ranch", 177, 37.27, -118.88),
+            .init("Muir Pass", 225, 37.11, -118.67), .init("Rae Lakes", 275, 36.82, -118.41),
+            .init("Forester Pass", 310, 36.69, -118.37), .init("Mount Whitney", 340, 36.58, -118.29)]),
+        .init(id: "kungsleden", flag: "🇸🇪", name: "Kungsleden", distanceKm: 450, checkpoints: [
+            .init("Abisko", 0, 68.35, 18.82), .init("Alesjaure", 35, 68.15, 18.41),
+            .init("Sälka", 60, 67.95, 18.29), .init("Nikkaluokta", 107, 67.85, 19.02),
+            .init("Saltoluokta", 175, 67.40, 18.52), .init("Kvikkjokk", 245, 66.95, 17.72),
+            .init("Jäkkvik", 320, 66.45, 16.97), .init("Ammarnäs", 385, 65.97, 16.20),
+            .init("Hemavan", 450, 65.82, 15.09)]),
+        .init(id: "lycian-way", flag: "🇹🇷", name: "Lycian Way", distanceKm: 540, checkpoints: [
+            .init("Ovacık", 0, 36.58, 29.15), .init("Kabak", 25, 36.47, 29.12),
+            .init("Patara", 90, 36.27, 29.31), .init("Kalkan", 115, 36.27, 29.41),
+            .init("Kaş", 155, 36.20, 29.64), .init("Demre", 215, 36.24, 29.98),
+            .init("Finike", 255, 36.30, 30.15), .init("Adrasan", 330, 36.31, 30.47),
+            .init("Çıralı", 375, 36.40, 30.48), .init("Tahtalı Dağı", 430, 36.54, 30.44),
+            .init("Geyikbayırı", 540, 36.88, 30.46)]),
+        .init(id: "camino", flag: "🇪🇸", name: "Camino Francés", distanceKm: 770, checkpoints: [
+            .init("Saint-Jean-Pied-de-Port", 0, 43.16, -1.24), .init("Pamplona", 68, 42.82, -1.64),
+            .init("Logroño", 161, 42.47, -2.45), .init("Burgos", 285, 42.34, -3.70),
+            .init("León", 465, 42.60, -5.57), .init("Ponferrada", 565, 42.55, -6.59),
+            .init("Sarria", 655, 42.78, -7.41), .init("Santiago de Compostela", 770, 42.88, -8.54)]),
+        .init(id: "gr10", flag: "🇫🇷", name: "GR10 Pyrenees", distanceKm: 920, checkpoints: [
+            .init("Hendaye", 0, 43.37, -1.77), .init("Saint-Jean-Pied-de-Port", 100, 43.16, -1.24),
+            .init("Lescun", 230, 42.94, -0.63), .init("Gavarnie", 380, 42.73, -0.01),
+            .init("Bagnères-de-Luchon", 520, 42.79, 0.59), .init("Aulus-les-Bains", 620, 42.79, 1.34),
+            .init("Mérens-les-Vals", 700, 42.65, 1.83), .init("Vernet-les-Bains", 830, 42.55, 2.39),
+            .init("Banyuls-sur-Mer", 920, 42.48, 3.13)]),
+        .init(id: "shikoku-88", flag: "🇯🇵", name: "Shikoku 88", distanceKm: 1200, checkpoints: [
+            .init("Ryōzen-ji 1", 0, 34.16, 134.50), .init("Yakuō-ji 23", 150, 33.73, 134.53),
+            .init("Cape Muroto", 240, 33.25, 134.18), .init("Kōchi", 380, 33.56, 133.53),
+            .init("Cape Ashizuri", 560, 32.72, 133.02), .init("Uwajima", 710, 33.22, 132.56),
+            .init("Matsuyama", 850, 33.84, 132.77), .init("Takamatsu", 1050, 34.34, 134.05),
+            .init("Ōkubo-ji 88", 1200, 34.19, 134.21)]),
     ]
-    static func named(_ id: String) -> AdventureRoute { all.first{$0.id==id} ?? all[0] }
+    // Saved state from a removed route lands here; km is recomputed
+    // from activities, so nothing accumulated is lost.
+    static var fallback: AdventureRoute { all[1] }
+    static func named(_ id: String) -> AdventureRoute { all.first { $0.id == id } ?? fallback }
 }
 struct AdventureProgress: Equatable {
-    var routeKm: Double; var buddyKm: Double; var totalKm: Double
-    var fraction: Double; var remainingKm: Double; var finished: Bool
-    var waypointIndex: Int; var nextWaypoint: String?
-    var props: Int; var encountersMet: Int; var encountersAhead: Int
-    var footSessions: Int; var supportSessions: Int
+    var kmDone: Double; var fraction: Double; var finished: Bool
+    var strengthSessions: Int; var revealedKm: Double
+    var unlockedCount: Int
 }
 enum Adventure {
-    /// Foot distance since `since` (known km only — missing distance is
-    /// never invented), plus optional buddy km. Strength/cross sessions
-    /// (imported, or manually marked done on strength/cross plan days)
-    /// each earn one prop. Checkpoints sit at each waypoint; a prop
-    /// gently settles one encounter — no fighting, no failing, and an
-    /// encounter without a prop simply waits, blocking nothing.
+    static let fogStartKm = 50.0
+    static let fogPerStrengthKm = 25.0
+
+    /// Rule 1: foot km since `since` (known km only — missing distance
+    /// is never invented) moves the wolf; passing a checkpoint
+    /// unlocks it. Rule 2: each completed strength session (imported,
+    /// or manually marked done on a strength plan day) clears
+    /// `fogPerStrengthKm` more fog ahead. Nothing else counts, and
+    /// nothing is ever lost.
     static func progress(route: AdventureRoute, activities: [Activity],
                          done: Set<String>, state: PlanState,
-                         since: Date, buddyKm: Double, today: Date) -> AdventureProgress {
+                         since: Date, today: Date) -> AdventureProgress {
         let start = Days.day(since)
         let mine = activities.filter { Days.day($0.start) >= start && Days.day($0.start) <= Days.day(today) }
-        let foot = mine.filter { $0.sport.foot }
-        let routeKm = foot.compactMap(\.km).filter { $0 > 0 && $0 < 300 }.reduce(0,+)
-        let supportImported = mine.filter { $0.sport == .strength || $0.sport == .cross }.count
-        var supportDone = 0
+        let kmDone = mine.filter { $0.sport.foot }
+            .compactMap(\.km).filter { $0 > 0 && $0 < 300 }.reduce(0, +)
+        let imported = mine.filter { $0.sport == .strength }.count
+        var marked = 0
         for id in done where Days.date(id) >= start && Days.date(id) <= Days.day(today) {
-            let row = Planner.session(Days.date(id), state, today: today)
-            if row.sport == .strength || row.sport == .cross { supportDone += 1 }
+            if Planner.session(Days.date(id), state, today: today).sport == .strength { marked += 1 }
         }
-        // Imported and manually-done can describe the same session; take
-        // the larger count rather than double-counting props.
-        let support = max(supportImported, supportDone)
-        let buddy = max(0, buddyKm)
-        let total = routeKm + buddy
-        let fraction = route.distanceKm > 0 ? min(1, total / route.distanceKm) : 0
-        let segments = max(1, route.waypoints.count - 1)
-        let reached = min(segments, Int(fraction * Double(segments)))
+        // Imported and manually-done can describe the same session;
+        // take the larger count rather than double-counting.
+        let strength = max(imported, marked)
+        let revealed = min(route.distanceKm, fogStartKm + Double(strength) * fogPerStrengthKm)
         return AdventureProgress(
-            routeKm: routeKm, buddyKm: buddy, totalKm: total,
-            fraction: fraction,
-            remainingKm: max(0, route.distanceKm - total),
-            finished: total >= route.distanceKm,
-            waypointIndex: reached,
-            nextWaypoint: reached < segments ? route.waypoints[reached + 1] : nil,
-            props: support, encountersMet: min(support, reached),
-            encountersAhead: max(0, reached - support),
-            footSessions: foot.count, supportSessions: support)
+            kmDone: kmDone,
+            fraction: route.distanceKm > 0 ? min(1, kmDone / route.distanceKm) : 0,
+            finished: kmDone >= route.distanceKm,
+            strengthSessions: strength,
+            revealedKm: revealed,
+            unlockedCount: route.checkpoints.filter { $0.km <= kmDone }.count)
+    }
+
+    /// Wolf position at `km` along the route, interpolated between
+    /// checkpoints and clamped to the route ends.
+    static func position(route: AdventureRoute, km: Double) -> AdventurePoint {
+        let pts = route.checkpoints
+        guard let first = pts.first, let last = pts.last else { return AdventurePoint(lat: 0, lon: 0) }
+        if km <= first.km { return AdventurePoint(lat: first.lat, lon: first.lon) }
+        if km >= last.km { return AdventurePoint(lat: last.lat, lon: last.lon) }
+        for i in 1..<pts.count where km <= pts[i].km {
+            let a = pts[i - 1], b = pts[i]
+            let t = b.km > a.km ? (km - a.km) / (b.km - a.km) : 0
+            return AdventurePoint(lat: a.lat + (b.lat - a.lat) * t,
+                                  lon: a.lon + (b.lon - a.lon) * t)
+        }
+        return AdventurePoint(lat: last.lat, lon: last.lon)
     }
 }
