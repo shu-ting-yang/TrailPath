@@ -600,9 +600,21 @@ struct AdventureCharacterView: View {
     let name: String
     var walking = true
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.14)) { context in
-            let frame = walking ? Int(context.date.timeIntervalSinceReferenceDate / 0.14) : 0
-            AdventureAssetImage(name: assetName(frame: frame)).scaledToFit()
+        TimelineView(.animation(minimumInterval: 0.12)) { context in
+            let tick = walking ? Int(context.date.timeIntervalSinceReferenceDate / 0.12) : 0
+            let phase = Double(tick % 8) / 8.0 * Double.pi * 2
+            ZStack(alignment: .bottom) {
+                if walking {
+                    HStack(spacing: 10) {
+                        Capsule().fill(Color.brown.opacity(tick % 2 == 0 ? 0.55 : 0.15)).frame(width: 12, height: 4)
+                        Capsule().fill(Color.brown.opacity(tick % 2 == 0 ? 0.15 : 0.55)).frame(width: 12, height: 4)
+                    }.offset(y: 5)
+                }
+                AdventureAssetImage(name: assetName(frame: tick)).scaledToFit()
+                    .rotationEffect(.degrees(walking ? sin(phase) * (name == "penguin" ? 7 : 2) : 0), anchor: .bottom)
+                    .offset(x: walking ? sin(phase) * (name == "penguin" ? 3 : 1) : 0,
+                            y: walking ? -abs(sin(phase)) * (name == "penguin" ? 7 : 4) : 0)
+            }
         }
     }
     func assetName(frame: Int) -> String {
