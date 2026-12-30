@@ -452,6 +452,10 @@ struct AdventureView: View {
     @AppStorage("adventureRouteID") private var routeID = AdventureRoute.fallback.id
     @AppStorage("adventureSince") private var sinceStamp = 0.0
     @AppStorage("adventureSinceByRoute") private var sinceByRouteJSON = ""
+    @AppStorage("adventureIcon") private var myIcon = Adventure.defaultIcon
+    // Team icons travelling together at the shared team km; a second
+    // member's icon joins this list later, same position.
+    var teamIcons: [String] { [myIcon] }
     @State private var camera: MapCameraPosition = .automatic
     @State private var scenery: AdventureCheckpoint?
     var route: AdventureRoute { AdventureRoute.named(routeID) }
@@ -488,7 +492,7 @@ struct AdventureView: View {
             Text("\(Int(progress.kmDone)) / ~\(Int(route.distanceKm)) km").font(.headline)
             if progress.finished { Text("🏁").font(.headline) }
         }
-        AdventureMapView(route: route, progress: progress, camera: $camera) { cp in
+        AdventureMapView(route: route, progress: progress, teamIcons: teamIcons, camera: $camera) { cp in
             if cp.km <= max(progress.kmDone, progress.revealedKm) { scenery = cp }
         }
         .frame(height: 430)
@@ -503,6 +507,18 @@ struct AdventureView: View {
                 Image(systemName: "arrow.counterclockwise")
             }.accessibilityLabel("Restart route from today")
         }.font(.headline)
+        HStack(spacing: 10) {
+            ForEach(Adventure.teamIcons, id: \.self) { icon in
+                Button { myIcon = icon } label: {
+                    Text(icon).font(.title2).padding(6)
+                        .background(Color.secondary.opacity(myIcon == icon ? 0.18 : 0.06))
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(Color.orange, lineWidth: myIcon == icon ? 3 : 0))
+                }.buttonStyle(.plain)
+                 .accessibilityLabel("Choose icon \(icon)")
+            }
+            Spacer()
+        }
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 ForEach(route.checkpoints) { cp in
@@ -546,6 +562,7 @@ struct AdventureView: View {
 struct AdventureMapView: View {
     let route: AdventureRoute
     let progress: AdventureProgress
+    let teamIcons: [String]
     @Binding var camera: MapCameraPosition
     var onTapCheckpoint: (AdventureCheckpoint) -> Void
     static func region(for route: AdventureRoute) -> MKCoordinateRegion {
@@ -596,10 +613,14 @@ struct AdventureMapView: View {
                     Text("🌫️").font(.title3)
                 }
             }
-            Annotation("You", coordinate: Adventure.position(route: route, km: done).coordinate) {
-                Text("🐺").font(.title2).padding(6)
-                    .background(Color.white).clipShape(Circle())
-                    .overlay(Circle().stroke(Color.orange, lineWidth: 3))
+            Annotation("Team", coordinate: Adventure.position(route: route, km: done).coordinate) {
+                HStack(spacing: -4) {
+                    ForEach(teamIcons, id: \.self) { icon in
+                        Text(icon).font(.title2).padding(6)
+                            .background(Color.white).clipShape(Circle())
+                            .overlay(Circle().stroke(Color.orange, lineWidth: 3))
+                    }
+                }
             }
         }
         .mapStyle(.standard(elevation: .realistic))

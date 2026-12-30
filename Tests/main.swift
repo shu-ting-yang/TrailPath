@@ -212,6 +212,7 @@ let advRest=Adventure.progress(route:advRoute,activities:advActs,done:[],state:a
 check(advRest.kmDone==adv.kmDone && advRest.revealedKm==adv.revealedKm,"resting loses no adventure progress")
 let advFinish=Adventure.progress(route:advRoute,activities:[Activity(id:"health-9",start:Days.date("2027-01-05"),minutes:900,km:299,elevation:nil,hr:nil,sport:.trail,title:"Long",source:"test"),Activity(id:"health-10",start:Days.date("2027-01-06"),minutes:60,km:20,elevation:nil,hr:nil,sport:.run,title:"Run",source:"test")],done:[],state:advState,since:Days.date("2027-01-01"),today:Days.date("2027-01-10"))
 check(advFinish.finished && advFinish.fraction==1 && advFinish.unlockedCount==advRoute.checkpoints.count,"route finishes and unlocks every checkpoint")
+check(Adventure.teamIcons.contains("🐺") && Adventure.teamIcons.contains("🐧") && Set(Adventure.teamIcons).count==Adventure.teamIcons.count && Adventure.teamIcons.count>=7,"team icon choices include wolf and penguin")
 let advStart=Adventure.position(route:advRoute,km:-5)
 let advEnd=Adventure.position(route:advRoute,km:9999)
 check(advStart.lat==54.49 && advEnd.lon == -0.53,"wolf position clamps to route ends")
