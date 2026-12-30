@@ -305,14 +305,7 @@ final class HealthBridge {
     ) throws {
         // Calendar titles never reveal the cause of a rest day.
         let allDay = row.allDay || row.minutes == 0
-        let start: Date
-        if allDay {
-            start = Days.day(row.date)
-        } else if state.edits[row.id] != nil {
-            start = row.date
-        } else {
-            start = Days.time(row.date)
-        }
+        let start = Planner.sessionStart(row, state)
         let title = row.sport == .rest ? "Rest" : row.title
         let desired = PublishedEvent(
             date: start, title: title,

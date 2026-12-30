@@ -170,6 +170,11 @@ struct PlanState: Codable {
     // Swimming/boxing access ends late February 2027; until then Friday is
     // easy cross-training, after that it becomes the second strength session.
     var crossTrainingUntil: Date? = Days.date("2027-02-28")
+    // Usual start time for unedited sessions. Shuting trains in the evening
+    // after work; 18:30 every day (weekends included) is her chosen default.
+    // Individually edited sessions keep their own date/time.
+    var sessionHour = 18
+    var sessionMinute = 30
 
     init() {}
 
@@ -180,7 +185,7 @@ struct PlanState: Codable {
         case activityHistoryConfirmed, anchor, activities, edits, done
         case calendarID, published, painHold
         case stoneRecords, targetStones, mobilityBoost, ferritinChecked
-        case crossTrainingUntil
+        case crossTrainingUntil, sessionHour, sessionMinute
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -204,6 +209,8 @@ struct PlanState: Codable {
         ferritinChecked = try c.decodeIfPresent(Date.self, forKey: .ferritinChecked)
         crossTrainingUntil = try c.decodeIfPresent(Date.self, forKey: .crossTrainingUntil)
             ?? Days.date("2027-02-28")
+        sessionHour = min(23, max(0, try c.decodeIfPresent(Int.self, forKey: .sessionHour) ?? 18))
+        sessionMinute = min(59, max(0, try c.decodeIfPresent(Int.self, forKey: .sessionMinute) ?? 30))
     }
 }
 
@@ -554,6 +561,14 @@ enum Planner {
         // Do not stack workouts when a move lands on a protected day. Fixed events stay visible.
         return rows.filter { a in a.fixed || a.sport == .rest || !rows.contains(where: { b in Days.key(b.date)==Days.key(a.date) && b.id != a.id && (b.fixed || (b.sport == .rest && ["Recovery","Pause","Post-event recovery"].contains(b.phase))) }) }.sorted { ($0.date,$0.id)<($1.date,$1.id) }
     }
+    // Calendar start for a session: all-day stays all-day, an individually
+    // edited session keeps its edited time, everything else uses the usual
+    // session time setting (default 18:30).
+    static func sessionStart(_ row: Session, _ s: PlanState) -> Date {
+        if row.allDay || row.minutes == 0 { return Days.day(row.date) }
+        if s.edits[row.id] != nil { return row.date }
+        return Days.time(row.date, hour: s.sessionHour, minute: s.sessionMinute)
+    }
     static func matches(_ a: Session, _ records: [Activity]) -> [Activity] {
         guard a.sport != .rest, a.minutes > 0 else { return [] }
         return records.filter { r in Days.key(r.start)==Days.key(a.date) && (r.sport == a.sport || ([Sport.run,.trail,.hike].contains(r.sport) && [Sport.run,.trail,.hike].contains(a.sport))) }
@@ -574,12 +589,15 @@ struct CloudPlan: Codable, Equatable {
     var mobilityBoost: Bool? = nil
     var ferritinChecked: Date? = nil
     var crossTrainingUntil: Date? = nil
+    var sessionHour: Int? = nil
+    var sessionMinute: Int? = nil
     init(_ s: PlanState) {
         races=s.races; pauses=s.pauses; manualPeriods=s.manualPeriods; restDays=s.restDays
         baseline=s.baseline; anchor=s.anchor; edits=s.edits; done=s.done; painHold=s.painHold
         stoneRecords=s.stoneRecords; targetStones=s.targetStones
         mobilityBoost=s.mobilityBoost; ferritinChecked=s.ferritinChecked
         crossTrainingUntil=s.crossTrainingUntil
+        sessionHour=s.sessionHour; sessionMinute=s.sessionMinute
     }
     // Apply onto local state, preserving device-local fields. Absent newer
     // fields (older cloud document) keep the local values.
@@ -591,6 +609,8 @@ struct CloudPlan: Codable, Equatable {
         if let mobilityBoost { out.mobilityBoost=mobilityBoost }
         if let ferritinChecked { out.ferritinChecked=ferritinChecked }
         if let crossTrainingUntil { out.crossTrainingUntil=crossTrainingUntil }
+        if let sessionHour { out.sessionHour=min(23,max(0,sessionHour)) }
+        if let sessionMinute { out.sessionMinute=min(59,max(0,sessionMinute)) }
         return out
     }
 }
