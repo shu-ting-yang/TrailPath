@@ -481,23 +481,20 @@ struct AdventureView: View {
         (try? JSONDecoder().decode(AdventurePartnerTotals.self, from: Data(partnerTotalsJSON.utf8))) ?? AdventurePartnerTotals()
     }
     var progress: AdventureProgress {
-        var base = Adventure.progress(route: route, activities: m.state.activities,
-                           done: m.state.done, state: m.state,
-                           since: since, today: m.today)
-        let t = partner
-        base.kmDone = min(route.distanceKm, base.kmDone + max(0, t.km))
-        base.strengthSessions += max(0, t.strength)
-        base.elevationGain += max(0, t.elevation)
-        base.restDays += max(0, t.rest)
-        base.campLevel = min(5, base.restDays)
-        base.viewpoints = Int(base.elevationGain / Adventure.elevationPerViewpoint)
-        base.viewpointProgress = base.elevationGain.truncatingRemainder(dividingBy: Adventure.elevationPerViewpoint) / Adventure.elevationPerViewpoint
-        let next = route.checkpoints.first { $0.km > base.kmDone }?.km ?? route.distanceKm
-        base.revealedKm = min(next, base.kmDone + Double(base.strengthSessions) * Adventure.fogPerStrengthKm)
-        base.fraction = route.distanceKm > 0 ? min(1, base.kmDone / route.distanceKm) : 0
-        base.finished = base.kmDone >= route.distanceKm
-        base.unlockedCount = route.checkpoints.filter { $0.km <= base.kmDone }.count
-        return base
+        // Team sums only: my progress + partner aggregate totals.
+        Adventure.teamProgress(
+            route: route,
+            mine: Adventure.progress(route: route, activities: m.state.activities,
+                                     done: m.state.done, state: m.state,
+                                     since: since, today: m.today),
+            partner: partner)
+    }
+    func savePartner(_ totals: AdventurePartnerTotals) {
+        var t = totals
+        t.character = Adventure.validCharacter(partnerCharacter, fallback: "penguin")
+        if let data = try? JSONEncoder().encode(t) {
+            partnerTotalsJSON = String(decoding: data, as: UTF8.self)
+        }
     }
     func symbol(_ cp: AdventureCheckpoint) -> String {
         if cp.km <= progress.kmDone { return "photo" }
@@ -541,7 +538,7 @@ struct AdventureView: View {
             Text("Partner").font(.subheadline.bold())
             ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) {
                 ForEach(Adventure.teamIcons, id: \.self) { name in
-                    Button { partnerCharacter = name } label: {
+                    Button { partnerCharacter = name; savePartner(partner) } label: {
                         AdventureCharacterView(name: name, walking: false)
                             .frame(width: 56, height: 42).padding(4)
                             .background(Color.secondary.opacity(partnerCharacter == name ? 0.18 : 0.06))
@@ -551,6 +548,30 @@ struct AdventureView: View {
                 }
             } }
         }
+        DisclosureGroup("Test partner (this phone only)") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Local mimic until partner sync exists. Aggregate totals only — no health, GPS or dates. The map and rewards only ever show team sums, never a split.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Stepper("Partner km: \(Int(partner.km))", value: Binding(
+                    get: { partner.km },
+                    set: { var t = partner; t.km = max(0, $0); savePartner(t) }),
+                    in: 0...2000, step: 5)
+                Stepper("Partner strength sessions: \(partner.strength)", value: Binding(
+                    get: { partner.strength },
+                    set: { var t = partner; t.strength = max(0, $0); savePartner(t) }),
+                    in: 0...200)
+                Stepper("Partner elevation: \(Int(partner.elevation)) m", value: Binding(
+                    get: { partner.elevation },
+                    set: { var t = partner; t.elevation = max(0, $0); savePartner(t) }),
+                    in: 0...50000, step: 100)
+                Stepper("Partner rest days: \(partner.rest)", value: Binding(
+                    get: { partner.rest },
+                    set: { var t = partner; t.rest = max(0, $0); savePartner(t) }),
+                    in: 0...100)
+                Button("Clear test partner") { savePartner(AdventurePartnerTotals()) }
+                    .buttonStyle(.bordered)
+            }.padding(.top, 6)
+        }.font(.subheadline)
         AdventureRewardsView(route: route, progress: progress)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
@@ -586,7 +607,11 @@ struct AdventureView: View {
     }.padding() }
     .navigationTitle("Adventure")
     .refreshable { await m.refresh() }
-    .onAppear { camera = .region(AdventureMapView.region(for: route)) }
+    .onAppear {
+        camera = .region(AdventureMapView.region(for: route))
+        character = Adventure.validCharacter(character)
+        partnerCharacter = Adventure.validCharacter(partnerCharacter, fallback: "penguin")
+    }
     .onChange(of: routeID) { _, _ in camera = .region(AdventureMapView.region(for: route)) }
     .sheet(item: $scenery) { cp in AdventureSceneryView(route: route, checkpoint: cp, progress: progress) }
     } }
@@ -749,8 +774,8 @@ struct AdventurePaintedMapView: View {
                         .position(x: team.x - 46, y: team.y + 30)
                 }
                 HStack(alignment: .bottom, spacing: -8) {
-                    AdventureCharacterView(name: character == "penguin" ? "moro" : character).frame(width: 92, height: 64)
-                    AdventureCharacterView(name: partnerCharacter).frame(width: 52, height: 70)
+                    AdventureCharacterView(name: Adventure.validCharacter(character)).frame(width: 92, height: 64)
+                    AdventureCharacterView(name: Adventure.validCharacter(partnerCharacter, fallback: "penguin")).frame(width: 52, height: 70)
                 }
                 .shadow(color: .black.opacity(0.25), radius: 4, y: 3)
                 .position(x: team.x, y: team.y - 28)
@@ -770,7 +795,7 @@ struct AdventurePaintedMapView: View {
             }
             // Each opened viewpoint clears fog around the next
             // checkpoints, revealing the panorama area ahead.
-            for cp in route.checkpoints.prefix(progress.viewpoints + 1) where cp.km > progress.kmDone {
+            for cp in route.checkpoints.filter({ $0.km > progress.kmDone }).prefix(progress.viewpoints) {
                 let p = point(fraction: route.distanceKm > 0 ? cp.km / route.distanceKm : 0, size: canvasSize)
                 let r = 54.0
                 fog.addEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
@@ -785,6 +810,7 @@ struct AdventurePaintedMapView: View {
 }
 struct AdventureMapView: View {
     @AppStorage("adventureCharacter") private var character = Adventure.defaultIcon
+    @AppStorage("adventurePartnerCharacter") private var partnerCharacter = "penguin"
     let route: AdventureRoute
     let progress: AdventureProgress
     @Binding var camera: MapCameraPosition
@@ -825,8 +851,8 @@ struct AdventureMapView: View {
             }
             Annotation("Team", coordinate: Adventure.position(route: route, km: done).coordinate) {
                 HStack(alignment: .bottom, spacing: -8) {
-                    AdventureCharacterView(name: character == "penguin" ? "moro" : character).frame(width: 76, height: 54)
-                    AdventureCharacterView(name: "penguin").frame(width: 44, height: 60)
+                    AdventureCharacterView(name: Adventure.validCharacter(character)).frame(width: 76, height: 54)
+                    AdventureCharacterView(name: Adventure.validCharacter(partnerCharacter, fallback: "penguin")).frame(width: 44, height: 60)
                 }
             }
         }
@@ -874,9 +900,14 @@ struct AdventureSceneryView: View {
                 .frame(height: 300).clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 18))
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("Postcard collected", systemImage: "envelope.open")
-                    Label("Route stamp added", systemImage: "seal")
-                    Label("Spirit joined camp", systemImage: "sparkles")
+                    if checkpoint.km <= (progress?.kmDone ?? 0) {
+                        Label("Postcard collected", systemImage: "envelope.open")
+                        Label("Route stamp added", systemImage: "seal")
+                        Label("Spirit joined camp", systemImage: "sparkles")
+                    } else {
+                        Label("Peek ahead through the fog", systemImage: "eye")
+                        Label("Postcard, stamp and spirit on arrival", systemImage: "envelope")
+                    }
                 }.font(.subheadline.bold()).padding(12)
                  .background(Color.white.opacity(0.88))
                  .clipShape(RoundedRectangle(cornerRadius: 14)).padding(12)
@@ -931,14 +962,6 @@ struct AdventureCampView: View {
         .accessibilityLabel("Camp level \(level)")
     }
 }
-struct AdventurePartnerTotals: Codable, Equatable {
-    var km: Double = 0
-    var strength: Int = 0
-    var elevation: Double = 0
-    var rest: Int = 0
-    var character: String = "penguin"
-}
-
 struct SettingsView:View {
     @EnvironmentObject var m:Model; @State private var manualStart=Days.day(Date())
     var body:some View { NavigationStack { Form {
