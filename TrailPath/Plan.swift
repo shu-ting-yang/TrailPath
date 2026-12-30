@@ -708,6 +708,40 @@ struct AdventureProgress: Equatable {
     var viewpointProgress: Double = 0; var restDays: Int = 0
     var campLevel: Int = 0
 }
+
+/// Partner contribution to Adventure: aggregate totals only.
+/// Deliberately no health data, GPS, dates or per-activity detail,
+/// and no per-person split is ever derived or shown — these numbers
+/// are only summed into the one team progress. This is the payload
+/// a second phone can later sync; until then it is a local mimic /
+/// test partner set on this phone only.
+struct AdventurePartnerTotals: Codable, Equatable {
+    var km: Double = 0
+    var strength: Int = 0
+    var elevation: Double = 0
+    var rest: Int = 0
+    var character: String = "penguin"
+    init(km: Double = 0, strength: Int = 0, elevation: Double = 0,
+         rest: Int = 0, character: String = "penguin") {
+        self.km = max(0, km.isFinite ? km : 0)
+        self.strength = max(0, strength)
+        self.elevation = max(0, elevation.isFinite ? elevation : 0)
+        self.rest = max(0, rest)
+        self.character = Adventure.validCharacter(character, fallback: "penguin")
+    }
+    // Tolerant decoding: missing keys default, negatives clamp,
+    // an unknown character falls back instead of breaking the tab.
+    enum CodingKeys: String, CodingKey { case km, strength, elevation, rest, character }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(km: try c.decodeIfPresent(Double.self, forKey: .km) ?? 0,
+                  strength: try c.decodeIfPresent(Int.self, forKey: .strength) ?? 0,
+                  elevation: try c.decodeIfPresent(Double.self, forKey: .elevation) ?? 0,
+                  rest: try c.decodeIfPresent(Int.self, forKey: .rest) ?? 0,
+                  character: try c.decodeIfPresent(String.self, forKey: .character) ?? "penguin")
+    }
+}
+
 enum Adventure {
     static let fogPerStrengthKm = 25.0
     // One team, one shared km: each member picks an icon and all
@@ -761,6 +795,39 @@ enum Adventure {
             viewpointProgress: elevation.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint,
             restDays: rest,
             campLevel: min(5, rest))
+    }
+
+
+    /// Approved characters only; legacy saved values migrate
+    /// ("wolf" from the first prototype is Moro).
+    static func validCharacter(_ name: String, fallback: String = defaultIcon) -> String {
+        if teamIcons.contains(name) { return name }
+        if name == "wolf" { return "moro" }
+        return teamIcons.contains(fallback) ? fallback : defaultIcon
+    }
+
+    /// One team progress: my progress plus the partner's aggregate
+    /// totals, summed with the same rules (km capped at the route,
+    /// strength fog capped at the next checkpoint, elevation opens
+    /// viewpoints, rest builds camp). The result carries team sums
+    /// only — no split, health, GPS or dates.
+    static func teamProgress(route: AdventureRoute, mine: AdventureProgress,
+                             partner: AdventurePartnerTotals) -> AdventureProgress {
+        var team = mine
+        team.kmDone = min(route.distanceKm, max(0, mine.kmDone) + partner.km)
+        team.strengthSessions = max(0, mine.strengthSessions) + partner.strength
+        team.elevationGain = max(0, mine.elevationGain) + partner.elevation
+        team.restDays = max(0, mine.restDays) + partner.rest
+        team.campLevel = min(5, team.restDays)
+        team.viewpoints = Int(team.elevationGain / elevationPerViewpoint)
+        team.viewpointProgress = team.elevationGain
+            .truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint
+        let next = route.checkpoints.first { $0.km > team.kmDone }?.km ?? route.distanceKm
+        team.revealedKm = min(next, team.kmDone + Double(team.strengthSessions) * fogPerStrengthKm)
+        team.fraction = route.distanceKm > 0 ? min(1, team.kmDone / route.distanceKm) : 0
+        team.finished = team.kmDone >= route.distanceKm
+        team.unlockedCount = route.checkpoints.filter { $0.km <= team.kmDone }.count
+        return team
     }
 
     /// Wolf position at `km` along the route, interpolated between

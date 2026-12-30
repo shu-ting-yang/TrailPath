@@ -129,4 +129,42 @@ final class PlannerTests: XCTestCase {
         let clamped = Adventure.position(route: route, km: 9999)
         XCTAssertEqual(clamped.lon, -0.53, accuracy: 0.001)
     }
+
+    func testAdventureTeamTotalsSumWithoutSplit() {
+        XCTAssertEqual(Adventure.teamIcons,
+                       ["moro", "san", "ashitaka", "yakul",
+                        "catbus", "noface", "jiji", "penguin"])
+        XCTAssertEqual(Adventure.validCharacter("wolf"), "moro")
+        XCTAssertEqual(Adventure.validCharacter("shishigami"), "moro")
+        let route = AdventureRoute.named("coast-to-coast")
+        let mine = Adventure.progress(
+            route: route,
+            activities: [Activity(id: "a", start: Days.date("2027-01-05"),
+                                  minutes: 60, km: 15, elevation: nil, hr: nil,
+                                  sport: .run, title: "Run", source: "test")],
+            done: [], state: PlanState(), since: Days.date("2027-01-01"),
+            today: Days.date("2027-01-10"))
+        let partner = AdventurePartnerTotals(km: 20, strength: 2,
+                                            elevation: 1200, rest: 3,
+                                            character: "penguin")
+        let team = Adventure.teamProgress(route: route, mine: mine, partner: partner)
+        XCTAssertEqual(team.kmDone, 35)
+        XCTAssertEqual(team.strengthSessions, 2)
+        XCTAssertEqual(team.revealedKm, 62) // fog capped at next checkpoint
+        XCTAssertEqual(team.viewpoints, 2)
+        XCTAssertEqual(team.campLevel, 3)
+        XCTAssertEqual(team.unlockedCount, 2)
+        let capped = Adventure.teamProgress(
+            route: route, mine: mine,
+            partner: AdventurePartnerTotals(km: 9999, strength: 99,
+                                            elevation: 99999, rest: 99))
+        XCTAssertEqual(capped.kmDone, route.distanceKm)
+        XCTAssertTrue(capped.finished)
+        XCTAssertEqual(capped.campLevel, 5)
+        let clamped = AdventurePartnerTotals(km: -1, strength: -1,
+                                             elevation: -1, rest: -1,
+                                             character: "shishigami")
+        XCTAssertEqual(clamped.km, 0)
+        XCTAssertEqual(clamped.character, "penguin")
+    }
 }
