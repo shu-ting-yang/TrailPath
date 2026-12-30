@@ -713,8 +713,8 @@ enum Adventure {
     // One team, one shared km: each member picks an icon and all
     // icons travel together at the team position. No per-person
     // position or split km is ever shown.
-    static let teamIcons = ["wolf", "penguin"]
-    static let defaultIcon = "wolf"
+    static let teamIcons = ["moro", "san", "ashitaka", "yakul", "catbus", "noface", "jiji", "penguin"]
+    static let defaultIcon = "moro"
     static let elevationPerViewpoint = 500.0
 
     /// Rule 1: foot km since `since` (known km only — missing distance

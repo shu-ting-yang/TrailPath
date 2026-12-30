@@ -507,7 +507,7 @@ struct AdventureView: View {
             Button { restartRoute() } label: { Image(systemName: "arrow.counterclockwise") }
                 .accessibilityLabel("Restart route from today")
         }.font(.headline)
-        HStack(spacing: 12) {
+        ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 12) {
             ForEach(Adventure.teamIcons, id: \.self) { name in
                 Button { character = name } label: {
                     AdventureCharacterView(name: name, walking: false)
@@ -518,9 +518,9 @@ struct AdventureView: View {
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.orange, lineWidth: character == name ? 3 : 0))
                 }.buttonStyle(.plain).accessibilityLabel("Choose \(name)")
             }
-            Text("Wolf and penguin travel together.").font(.subheadline).foregroundStyle(.secondary)
+            Text("Chosen character travels with penguin.").font(.subheadline).foregroundStyle(.secondary)
             Spacer()
-        }
+        } }
         AdventureRewardsView(route: route, progress: progress)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
@@ -610,7 +610,7 @@ struct AdventureCharacterView: View {
                         Capsule().fill(Color.brown.opacity(tick % 2 == 0 ? 0.15 : 0.55)).frame(width: 12, height: 4)
                     }.offset(y: 5)
                 }
-                AdventureAssetImage(name: assetName(frame: tick)).scaledToFit()
+                AdventureAssetImage(name: assetName(frame: tick)).scaledToFit().blendMode(.multiply)
                     .rotationEffect(.degrees(walking ? sin(phase) * (name == "penguin" ? 7 : 2) : 0), anchor: .bottom)
                     .offset(x: walking ? sin(phase) * (name == "penguin" ? 3 : 1) : 0,
                             y: walking ? -abs(sin(phase)) * (name == "penguin" ? 7 : 4) : 0)
@@ -618,11 +618,21 @@ struct AdventureCharacterView: View {
         }
     }
     func assetName(frame: Int) -> String {
-        if name == "penguin" { return "AdventurePenguin\(abs(frame) % 4)" }
-        return "AdventureWolf\(abs(frame) % 7)"
+        switch name {
+        case "penguin": return "AdventurePenguin\(abs(frame) % 4)"
+        case "moro": return "AdventureMoro\(abs(frame) % 8)"
+        case "san": return "AdventureSan\(abs(frame) % 8)"
+        case "ashitaka": return "AdventureAshitaka\(abs(frame) % 8)"
+        case "yakul": return "AdventureYakul\(abs(frame) % 8)"
+        case "catbus": return "AdventureCatbus\(abs(frame) % 4)"
+        case "noface": return "AdventureNoFace\(abs(frame) % 4)"
+        case "jiji": return "AdventureJiji\(abs(frame) % 4)"
+        default: return "AdventureMoro\(abs(frame) % 8)"
+        }
     }
 }
 struct AdventurePaintedMapView: View {
+    @AppStorage("adventureCharacter") private var character = Adventure.defaultIcon
     let route: AdventureRoute
     let progress: AdventureProgress
     // Normalised points following the painted dotted path, start at
@@ -668,7 +678,7 @@ struct AdventurePaintedMapView: View {
                         .position(x: team.x - 42, y: team.y + 24)
                 }
                 HStack(alignment: .bottom, spacing: -8) {
-                    AdventureCharacterView(name: "wolf").frame(width: 92, height: 64)
+                    AdventureCharacterView(name: character == "penguin" ? "moro" : character).frame(width: 92, height: 64)
                     AdventureCharacterView(name: "penguin").frame(width: 52, height: 70)
                 }
                 .shadow(color: .black.opacity(0.25), radius: 4, y: 3)
@@ -696,6 +706,7 @@ struct AdventurePaintedMapView: View {
     }
 }
 struct AdventureMapView: View {
+    @AppStorage("adventureCharacter") private var character = Adventure.defaultIcon
     let route: AdventureRoute
     let progress: AdventureProgress
     @Binding var camera: MapCameraPosition
@@ -736,7 +747,7 @@ struct AdventureMapView: View {
             }
             Annotation("Team", coordinate: Adventure.position(route: route, km: done).coordinate) {
                 HStack(alignment: .bottom, spacing: -8) {
-                    AdventureCharacterView(name: "wolf").frame(width: 76, height: 54)
+                    AdventureCharacterView(name: character == "penguin" ? "moro" : character).frame(width: 76, height: 54)
                     AdventureCharacterView(name: "penguin").frame(width: 44, height: 60)
                 }
             }
