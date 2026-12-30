@@ -162,4 +162,24 @@ check(Planner.pathwayStatus(.ultra50,planned)=="Planned","pathway planned with O
 planned.races[1].completed=true
 check(Planner.pathwayStatus(.ultra50,planned)=="Done","pathway done after completion")
 
+// Usual session time: evening default, cloud-synced, edits keep their time
+var evening=PlanState()
+check(evening.sessionHour==18 && evening.sessionMinute==30,"usual session time defaults to 18:30")
+let unedited=Planner.session(Days.date("2027-01-05"),evening,today:today)
+let uneditedStart=Planner.sessionStart(unedited,evening)
+check(Calendar.current.component(.hour,from:uneditedStart)==18 && Calendar.current.component(.minute,from:uneditedStart)==30,"unedited session publishes at 18:30")
+evening.edits[unedited.id]=Edit(date:Days.time(Days.date("2027-01-05"),hour:7,minute:15),title:"Early once",minutes:30)
+let editedRow=Planner.schedule(evening,from:Days.date("2027-01-04"),days:7,today:today).first{$0.id==unedited.id}!
+let editedStart=Planner.sessionStart(editedRow,evening)
+check(Calendar.current.component(.hour,from:editedStart)==7 && Calendar.current.component(.minute,from:editedStart)==15,"edited session keeps its own time")
+var eveningCloudState=PlanState(); eveningCloudState.sessionHour=19; eveningCloudState.sessionMinute=45
+let eveningCloud=CloudPlan(eveningCloudState)
+check(eveningCloud.sessionHour==19 && eveningCloud.sessionMinute==45,"session time is in cloud payload")
+var eveningOther=PlanState()
+check(eveningCloud.applied(to:eveningOther).sessionHour==19 && eveningCloud.applied(to:eveningOther).sessionMinute==45,"cloud session time applies")
+check(decodedCloud.sessionHour==nil && decodedCloud.applied(to:eveningCloudState).sessionHour==19,"old cloud document preserves local session time")
+check(decodedOld.sessionHour==18 && decodedOld.sessionMinute==30,"old local state defaults to 18:30")
+let restRow=Planner.session(Days.date("2026-12-28"),PlanState(),today:today)
+check(Planner.sessionStart(restRow,PlanState())==Days.day(restRow.date),"all-day rest stays all-day")
+
 print("\n\(n) checks passed.")
