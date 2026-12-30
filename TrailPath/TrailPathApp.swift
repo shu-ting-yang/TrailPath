@@ -453,6 +453,11 @@ struct AdventureView: View {
                            done: m.state.done, state: m.state, since: since,
                            buddyKm: buddyOn ? buddyKm : 0, today: m.today)
     }
+    var sinceText: String {
+        var text = "Since " + since.formatted(date:.abbreviated,time:.omitted) + ": " + String(progress.footSessions) + " foot sessions counted"
+        if buddyOn { text += String(format:" · buddy %.1f km added", progress.buddyKm) }
+        return text + ". Distance counts only when Apple Health recorded it."
+    }
     var body: some View { NavigationStack { ScrollView { VStack(alignment:.leading, spacing:18) {
         VStack(alignment:.leading, spacing:5) {
             Text(route.region.uppercased()).font(.caption.weight(.semibold)).tracking(1).foregroundStyle(.secondary)
@@ -472,15 +477,14 @@ struct AdventureView: View {
                 Text(String(format:"%.1f of %.0f km · %.1f km to go", progress.totalKm, route.distanceKm, progress.remainingKm)).font(.headline)
                 if let next = progress.nextWaypoint { Text("Next stop: \(next)").font(.subheadline).foregroundStyle(.secondary) }
             }
-            Text("Since \(since.formatted(date:.abbreviated,time:.omitted)): \(progress.footSessions) foot sessions counted\(buddyOn ? String(format:" · buddy %.1f km added", progress.buddyKm) : ""). Distance counts only when Apple Health recorded it.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(sinceText).font(.caption).foregroundStyle(.secondary)
         }
         VStack(alignment:.leading, spacing:8) {
             Label("Props: \(progress.props)", systemImage:"backpack").font(.headline)
             Text("Each strength or cross-training session earns a prop. Props gently settle checkpoint encounters along the way — \(progress.encountersMet) settled so far\(progress.encountersAhead > 0 ? ", \(progress.encountersAhead) waiting patiently (nothing is blocked)" : ""). No fighting, no failing.")
                 .font(.subheadline).foregroundStyle(.secondary)
         }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(.thinMaterial,in:RoundedRectangle(cornerRadius:16))
-        Section {
+        VStack(alignment:.leading, spacing:10) {
             Text("Choose a route").font(.title3.bold())
             ForEach(AdventureRoute.all) { r in
                 Button { routeID = r.id; sinceStamp = m.today.timeIntervalSince1970; buddyKm = 0 } label: {
