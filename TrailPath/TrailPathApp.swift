@@ -449,16 +449,18 @@ struct SettingsView:View {
         } }
         Section("Cloud plan sync") { SyncSettings() }
         Section { DisclosureGroup("Privacy") { Text("Health activities and period starts stay on this device. If you set up cloud sync, plan fields (races, pauses, edits, baseline, recovery preferences) are stored in your own Cloudflare account, protected by your sync token. Calendar sync writes generic workout titles only, not menstrual data. This is a training aid, not medical advice.").font(.footnote) } }
-    }.navigationTitle("Settings") } }
+    }.scrollDismissesKeyboard(.interactively).navigationTitle("Settings") } }
 }
 
 struct SyncSettings:View {
-    @EnvironmentObject var m:Model; @State private var token=""
+    @EnvironmentObject var m:Model; @State private var token=""; @FocusState private var tokenFocused:Bool
     var body:some View { VStack(alignment:.leading,spacing:10) {
         Text("Your plan can sync through a private server in your own Cloudflare account, so it can be viewed and adjusted outside this phone. Health activities stay on-device.").font(.footnote)
         SecureField(m.syncToken == nil ? "Sync token" : "Sync token (saved — enter to replace)",text:$token)
-        HStack { Button("Save token") { m.setSyncToken(token); token="" }.disabled(token.isEmpty)
-               Button("Sync now") { Task { await m.syncCloud() } }.disabled(m.syncToken == nil) }
+            .focused($tokenFocused).submitLabel(.done).onSubmit{tokenFocused=false}
+            .toolbar{ToolbarItemGroup(placement:.keyboard){Spacer();Button("Done"){tokenFocused=false}}}
+        HStack { Button("Save token") { tokenFocused=false; m.setSyncToken(token); token="" }.disabled(token.isEmpty)
+               Button("Sync now") { tokenFocused=false; Task { await m.syncCloud() } }.disabled(m.syncToken == nil) }
         Text(m.syncStatus).font(.footnote).foregroundStyle(.secondary)
         if m.syncConflict { Button("Use cloud copy (discard this phone's unsynced edits)") { Task { await m.resolveConflict(useCloud:true) } }
                             Button("Overwrite cloud with this phone's plan",role:.destructive) { Task { await m.resolveConflict(useCloud:false) } } }
