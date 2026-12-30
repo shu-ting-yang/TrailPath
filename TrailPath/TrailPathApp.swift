@@ -489,7 +489,7 @@ struct AdventureView: View {
         }
         if route.id == "coast-to-coast" {
             AdventurePaintedMapView(route: route, progress: progress)
-                .frame(height: 560)
+                .frame(height: 330)
                 .clipShape(RoundedRectangle(cornerRadius: 20))
         } else {
             AdventureMapView(route: route, progress: progress, camera: $camera) { cp in
@@ -635,26 +635,31 @@ struct AdventurePaintedMapView: View {
     @AppStorage("adventureCharacter") private var character = Adventure.defaultIcon
     let route: AdventureRoute
     let progress: AdventureProgress
-    // Normalised points following the painted dotted path, start at
-    // the harbour village and winding up through the map.
-    static let path: [CGPoint] = [
-        .init(x: 0.82, y: 0.80), .init(x: 0.70, y: 0.75), .init(x: 0.55, y: 0.72),
-        .init(x: 0.43, y: 0.70), .init(x: 0.38, y: 0.64), .init(x: 0.45, y: 0.58),
-        .init(x: 0.55, y: 0.55), .init(x: 0.62, y: 0.48), .init(x: 0.58, y: 0.43),
-        .init(x: 0.48, y: 0.45), .init(x: 0.36, y: 0.47), .init(x: 0.28, y: 0.42),
-        .init(x: 0.24, y: 0.36), .init(x: 0.30, y: 0.31), .init(x: 0.20, y: 0.27),
-        .init(x: 0.16, y: 0.22), .init(x: 0.28, y: 0.18), .init(x: 0.42, y: 0.16),
-        .init(x: 0.55, y: 0.22), .init(x: 0.62, y: 0.30), .init(x: 0.72, y: 0.34),
-        .init(x: 0.84, y: 0.30), .init(x: 0.92, y: 0.24), .init(x: 0.84, y: 0.18),
-        .init(x: 0.72, y: 0.16), .init(x: 0.62, y: 0.20)
+    // Top-down approved map. Points are checkpoint positions in real
+    // west-to-east order: St Bees, Ennerdale, Grasmere, Patterdale,
+    // Shap, Kirkby Stephen, Reeth, Richmond, Ingleby Cross,
+    // Blakey Ridge, Grosmont, Robin Hood's Bay.
+    static let checkpointPoints: [CGPoint] = [
+        .init(x: 0.09, y: 0.37), .init(x: 0.14, y: 0.30),
+        .init(x: 0.25, y: 0.42), .init(x: 0.28, y: 0.31),
+        .init(x: 0.34, y: 0.31), .init(x: 0.43, y: 0.41),
+        .init(x: 0.54, y: 0.55), .init(x: 0.60, y: 0.53),
+        .init(x: 0.71, y: 0.50), .init(x: 0.80, y: 0.55),
+        .init(x: 0.87, y: 0.46), .init(x: 0.92, y: 0.50)
     ]
     func point(fraction: Double, size: CGSize) -> CGPoint {
-        let pts = Self.path
-        let scaled = min(max(fraction, 0), 1) * Double(pts.count - 1)
-        let i = min(Int(scaled), pts.count - 2)
-        let t = scaled - Double(i)
-        return CGPoint(x: (pts[i].x + (pts[i + 1].x - pts[i].x) * t) * size.width,
-                       y: (pts[i].y + (pts[i + 1].y - pts[i].y) * t) * size.height)
+        let km = min(max(fraction, 0), 1) * route.distanceKm
+        let cps = route.checkpoints
+        guard cps.count == Self.checkpointPoints.count, cps.count > 1 else {
+            return CGPoint(x: size.width * 0.09, y: size.height * 0.37)
+        }
+        var i = 0
+        while i < cps.count - 2 && km > cps[i + 1].km { i += 1 }
+        let span = max(cps[i + 1].km - cps[i].km, 1)
+        let t = min(max((km - cps[i].km) / span, 0), 1)
+        let a = Self.checkpointPoints[i], b = Self.checkpointPoints[i + 1]
+        return CGPoint(x: (a.x + (b.x - a.x) * t) * size.width,
+                       y: (a.y + (b.y - a.y) * t) * size.height)
     }
     var body: some View {
         GeometryReader { geo in
@@ -665,6 +670,15 @@ struct AdventurePaintedMapView: View {
             ZStack {
                 AdventureAssetImage(name: "AdventureCoastMap").scaledToFill()
                     .frame(width: size.width, height: size.height).clipped()
+                Canvas { context, canvasSize in
+                    var line = Path()
+                    for step in 0...120 {
+                        let p = point(fraction: Double(step) / 120, size: canvasSize)
+                        if step == 0 { line.move(to: p) } else { line.addLine(to: p) }
+                    }
+                    context.stroke(line, with: .color(.white.opacity(0.9)),
+                                   style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [1, 7]))
+                }.allowsHitTesting(false)
                 fogLayer(size: size, revealedFraction: revealedFraction)
                 ForEach(route.checkpoints) { cp in
                     let f = route.distanceKm > 0 ? cp.km / route.distanceKm : 0
