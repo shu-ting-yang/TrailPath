@@ -706,15 +706,18 @@ struct AdventureProgress: Equatable {
     var unlockedCount: Int
 }
 enum Adventure {
-    static let fogStartKm = 50.0
     static let fogPerStrengthKm = 25.0
 
     /// Rule 1: foot km since `since` (known km only — missing distance
     /// is never invented) moves the wolf; passing a checkpoint
     /// unlocks it. Rule 2: each completed strength session (imported,
     /// or manually marked done on a strength plan day) clears
-    /// `fogPerStrengthKm` more fog ahead. Nothing else counts, and
-    /// nothing is ever lost.
+    /// `fogPerStrengthKm` more fog ahead — but never beyond the next
+    /// checkpoint ahead of the wolf, so extra sessions simply bank
+    /// for later checkpoints. Nothing else counts, nothing is lost.
+    /// Progress is plain aggregate numbers (total km, strength count,
+    /// route id): one team total, no per-person split, so a second
+    /// phone's totals could later be summed in without reshaping.
     static func progress(route: AdventureRoute, activities: [Activity],
                          done: Set<String>, state: PlanState,
                          since: Date, today: Date) -> AdventureProgress {
@@ -730,7 +733,8 @@ enum Adventure {
         // Imported and manually-done can describe the same session;
         // take the larger count rather than double-counting.
         let strength = max(imported, marked)
-        let revealed = min(route.distanceKm, fogStartKm + Double(strength) * fogPerStrengthKm)
+        let nextCheckpointKm = route.checkpoints.first { $0.km > kmDone }?.km ?? route.distanceKm
+        let revealed = min(nextCheckpointKm, kmDone + Double(strength) * fogPerStrengthKm)
         return AdventureProgress(
             kmDone: kmDone,
             fraction: route.distanceKm > 0 ? min(1, kmDone / route.distanceKm) : 0,

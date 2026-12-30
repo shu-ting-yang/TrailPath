@@ -124,7 +124,7 @@ final class PlannerTests: XCTestCase {
                                    today: Days.date("2027-01-10"))
         XCTAssertEqual(p.kmDone, 10)
         XCTAssertEqual(p.strengthSessions, 1)
-        XCTAssertEqual(p.revealedKm, Adventure.fogStartKm + Adventure.fogPerStrengthKm)
+        XCTAssertEqual(p.revealedKm, 24) // capped at next checkpoint
         XCTAssertEqual(p.unlockedCount, 1)
         let clamped = Adventure.position(route: route, km: 9999)
         XCTAssertEqual(clamped.lon, -0.53, accuracy: 0.001)

@@ -451,10 +451,26 @@ struct AdventureView: View {
     @EnvironmentObject var m: Model
     @AppStorage("adventureRouteID") private var routeID = AdventureRoute.fallback.id
     @AppStorage("adventureSince") private var sinceStamp = 0.0
+    @AppStorage("adventureSinceByRoute") private var sinceByRouteJSON = ""
     @State private var camera: MapCameraPosition = .automatic
     @State private var scenery: AdventureCheckpoint?
     var route: AdventureRoute { AdventureRoute.named(routeID) }
-    var since: Date { sinceStamp > 0 ? Date(timeIntervalSince1970: sinceStamp) : m.today }
+    // Per-route start dates, so switching routes never wipes another
+    // route's progress. The old single start date seeds every route.
+    var sinceByRoute: [String: Double] {
+        (try? JSONDecoder().decode([String: Double].self, from: Data(sinceByRouteJSON.utf8))) ?? [:]
+    }
+    var since: Date {
+        let stamp = sinceByRoute[route.id] ?? sinceStamp
+        return stamp > 0 ? Date(timeIntervalSince1970: stamp) : m.today
+    }
+    func restartRoute() {
+        var map = sinceByRoute
+        map[route.id] = m.today.timeIntervalSince1970
+        if let data = try? JSONEncoder().encode(map) {
+            sinceByRouteJSON = String(decoding: data, as: UTF8.self)
+        }
+    }
     var progress: AdventureProgress {
         Adventure.progress(route: route, activities: m.state.activities,
                            done: m.state.done, state: m.state,
@@ -483,7 +499,7 @@ struct AdventureView: View {
             Text("🏋️ ×\(progress.strengthSessions)")
             Text("🌫️ → \(Int(progress.revealedKm)) km")
             Spacer()
-            Button { sinceStamp = m.today.timeIntervalSince1970 } label: {
+            Button { restartRoute() } label: {
                 Image(systemName: "arrow.counterclockwise")
             }.accessibilityLabel("Restart route from today")
         }.font(.headline)
