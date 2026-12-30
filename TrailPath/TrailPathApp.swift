@@ -468,7 +468,8 @@ struct AdventureView: View {
         }
         AdventureMap(route: route, fraction: progress.fraction)
             .frame(height: 190)
-            .background(.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
+            .background(Color.teal.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 20))
         VStack(alignment:.leading, spacing:8) {
             ProgressView(value: progress.fraction).tint(.teal)
             if progress.finished {
@@ -483,7 +484,8 @@ struct AdventureView: View {
             Label("Props: \(progress.props)", systemImage:"backpack").font(.headline)
             Text("Each strength or cross-training session earns a prop. Props gently settle checkpoint encounters along the way — \(progress.encountersMet) settled so far\(progress.encountersAhead > 0 ? ", \(progress.encountersAhead) waiting patiently (nothing is blocked)" : ""). No fighting, no failing.")
                 .font(.subheadline).foregroundStyle(.secondary)
-        }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(.thinMaterial,in:RoundedRectangle(cornerRadius:16))
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(Color.secondary.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius:16))
         VStack(alignment:.leading, spacing:10) {
             Text("Choose a route").font(.title3.bold())
             ForEach(AdventureRoute.all) { r in
@@ -523,7 +525,8 @@ struct AdventureMap: View {
                                    control2: CGPoint(x:(prev.x+cur.x)/2, y:cur.y))
                     }
                 }.stroke(Color.teal.opacity(0.55), style: StrokeStyle(lineWidth:3, dash:[2,6], lineCap:.round))
-                ForEach(Array(pts.enumerated()), id:\.offset) { i, pt in
+                ForEach(pts.indices, id:\.self) { i in
+                    let pt = pts[i]
                     VStack(spacing:2) {
                         Image(systemName: i == 0 ? "tent" : i == pts.count-1 ? "flag" : "mappin")
                             .font(.caption).foregroundStyle(.teal)
@@ -533,7 +536,8 @@ struct AdventureMap: View {
                 }
                 let pos = position(in: geo.size)
                 Image(systemName:"figure.hiking").font(.title3)
-                    .padding(6).background(.background, in:Circle())
+                    .padding(6).background(Color.white)
+                    .clipShape(Circle())
                     .overlay(Circle().stroke(Color.teal, lineWidth:2))
                     .position(pos)
             }
