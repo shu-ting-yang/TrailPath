@@ -105,4 +105,28 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(mid.phaseLabel, "Build")
         XCTAssertEqual(Planner.pathwayStatus(.ultra50, state), "Unscheduled")
     }
+
+    func testAdventureTwoRulesFogAndMigration() {
+        XCTAssertEqual(AdventureRoute.all.count, 8)
+        XCTAssertTrue(AdventureRoute.all.allSatisfy { $0.distanceKm > 200 })
+        XCTAssertEqual(AdventureRoute.named("inca-trail").id, "coast-to-coast")
+        let route = AdventureRoute.named("coast-to-coast")
+        let acts = [
+            Activity(id: "a", start: Days.date("2027-01-05"), minutes: 60, km: 10,
+                     elevation: nil, hr: nil, sport: .run, title: "Run", source: "test"),
+            Activity(id: "b", start: Days.date("2027-01-06"), minutes: 45, km: nil,
+                     elevation: nil, hr: nil, sport: .strength, title: "Strength", source: "test"),
+            Activity(id: "c", start: Days.date("2027-01-07"), minutes: 30, km: nil,
+                     elevation: nil, hr: nil, sport: .cross, title: "Swim", source: "test"),
+        ]
+        let p = Adventure.progress(route: route, activities: acts, done: [],
+                                   state: PlanState(), since: Days.date("2027-01-01"),
+                                   today: Days.date("2027-01-10"))
+        XCTAssertEqual(p.kmDone, 10)
+        XCTAssertEqual(p.strengthSessions, 1)
+        XCTAssertEqual(p.revealedKm, 24) // capped at next checkpoint
+        XCTAssertEqual(p.unlockedCount, 1)
+        let clamped = Adventure.position(route: route, km: 9999)
+        XCTAssertEqual(clamped.lon, -0.53, accuracy: 0.001)
+    }
 }

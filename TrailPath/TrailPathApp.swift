@@ -1,4 +1,5 @@
 import SwiftUI
+import MapKit
 import EventKit
 import Security
 
@@ -435,134 +436,197 @@ struct LogView: View {
     }.navigationTitle("Progress").refreshable{await m.refresh()} } }
 }
 
-// MARK: - Adventure tab (prototype, removable)
-// Laid-back exploration driven by training already logged. No deadline,
-// streak or leaderboard; rest loses nothing; solo-completable. State is
-// local UserDefaults only, so deleting this view + the Adventure section
-// in Plan.swift removes the feature without touching plan data.
+// MARK: - Adventure tab (removable, visual only)
+// 🗺️ real map · 🏃 km → 🐺 moves → 📸 · 🏋️ ✅ → 🌫️ clears.
+// Read-only: never changes the plan. State is local UserDefaults
+// only, so deleting this view + the Adventure section in Plan.swift
+// removes the feature without touching plan data.
+extension AdventureCheckpoint {
+    var coordinate: CLLocationCoordinate2D { .init(latitude: lat, longitude: lon) }
+}
+extension AdventurePoint {
+    var coordinate: CLLocationCoordinate2D { .init(latitude: lat, longitude: lon) }
+}
 struct AdventureView: View {
     @EnvironmentObject var m: Model
-    @AppStorage("adventureRouteID") private var routeID = AdventureRoute.all[0].id
+    @AppStorage("adventureRouteID") private var routeID = AdventureRoute.fallback.id
     @AppStorage("adventureSince") private var sinceStamp = 0.0
-    @AppStorage("adventureBuddyKm") private var buddyKm = 0.0
-    @AppStorage("adventureBuddyOn") private var buddyOn = false
+    @AppStorage("adventureSinceByRoute") private var sinceByRouteJSON = ""
+    @State private var camera: MapCameraPosition = .automatic
+    @State private var scenery: AdventureCheckpoint?
     var route: AdventureRoute { AdventureRoute.named(routeID) }
-    var since: Date { sinceStamp > 0 ? Date(timeIntervalSince1970: sinceStamp) : m.today }
+    // Per-route start dates, so switching routes never wipes another
+    // route's progress. The old single start date seeds every route.
+    var sinceByRoute: [String: Double] {
+        (try? JSONDecoder().decode([String: Double].self, from: Data(sinceByRouteJSON.utf8))) ?? [:]
+    }
+    var since: Date {
+        let stamp = sinceByRoute[route.id] ?? sinceStamp
+        return stamp > 0 ? Date(timeIntervalSince1970: stamp) : m.today
+    }
+    func restartRoute() {
+        var map = sinceByRoute
+        map[route.id] = m.today.timeIntervalSince1970
+        if let data = try? JSONEncoder().encode(map) {
+            sinceByRouteJSON = String(decoding: data, as: UTF8.self)
+        }
+    }
     var progress: AdventureProgress {
         Adventure.progress(route: route, activities: m.state.activities,
-                           done: m.state.done, state: m.state, since: since,
-                           buddyKm: buddyOn ? buddyKm : 0, today: m.today)
+                           done: m.state.done, state: m.state,
+                           since: since, today: m.today)
     }
-    var propsText: String {
-        var text = "Each strength or cross-training session earns a prop. Props gently settle checkpoint encounters along the way — " + String(progress.encountersMet) + " settled so far"
-        if progress.encountersAhead > 0 { text += ", " + String(progress.encountersAhead) + " waiting patiently (nothing is blocked)" }
-        return text + ". No fighting, no failing."
+    func icon(_ cp: AdventureCheckpoint) -> String {
+        if cp.km <= progress.kmDone { return "📸" }
+        if cp.km <= progress.revealedKm { return "👀" }
+        return "🔒"
     }
-    var sinceText: String {
-        var text = "Since " + since.formatted(date:.abbreviated,time:.omitted) + ": " + String(progress.footSessions) + " foot sessions counted"
-        if buddyOn { text += String(format:" · buddy %.1f km added", progress.buddyKm) }
-        return text + ". Distance counts only when Apple Health recorded it."
-    }
-    var body: some View { NavigationStack { ScrollView { VStack(alignment:.leading, spacing:18) {
-        VStack(alignment:.leading, spacing:5) {
-            Text(route.region.uppercased()).font(.caption.weight(.semibold)).tracking(1).foregroundStyle(.secondary)
-            Text(route.name).font(.title2.bold())
-            Text(route.blurb).font(.subheadline).foregroundStyle(.secondary)
-            Text("About \(Int(route.distanceKm)) km in the real world. Your running and hiking distance moves you along it, whenever it happens. There is no deadline and rest days lose nothing.")
-                .font(.footnote).foregroundStyle(.secondary)
+    var body: some View { NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 14) {
+        HStack {
+            Text("\(route.flag) \(route.name)").font(.title2.bold())
+            Spacer()
+            Text("\(Int(progress.kmDone)) / ~\(Int(route.distanceKm)) km").font(.headline)
+            if progress.finished { Text("🏁").font(.headline) }
         }
-        AdventureMap(route: route, fraction: progress.fraction)
-            .frame(height: 190)
-            .background(Color.teal.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 20))
-        VStack(alignment:.leading, spacing:8) {
-            ProgressView(value: progress.fraction).tint(.teal)
-            if progress.finished {
-                Label("Route complete — pick another whenever you like.", systemImage:"flag.checkered").font(.headline)
-            } else {
-                Text(String(format:"%.1f of %.0f km · %.1f km to go", progress.totalKm, route.distanceKm, progress.remainingKm)).font(.headline)
-                if let next = progress.nextWaypoint { Text("Next stop: \(next)").font(.subheadline).foregroundStyle(.secondary) }
+        AdventureMapView(route: route, progress: progress, camera: $camera) { cp in
+            if cp.km <= max(progress.kmDone, progress.revealedKm) { scenery = cp }
+        }
+        .frame(height: 430)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        ProgressView(value: progress.fraction).tint(.orange)
+        HStack(spacing: 18) {
+            Text("🏃 \(Int(progress.kmDone)) km")
+            Text("🏋️ ×\(progress.strengthSessions)")
+            Text("🌫️ → \(Int(progress.revealedKm)) km")
+            Spacer()
+            Button { restartRoute() } label: {
+                Image(systemName: "arrow.counterclockwise")
+            }.accessibilityLabel("Restart route from today")
+        }.font(.headline)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(route.checkpoints) { cp in
+                    Button {
+                        if cp.km <= max(progress.kmDone, progress.revealedKm) { scenery = cp }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(icon(cp)).font(.title3)
+                            Text(cp.name).font(.caption2).lineLimit(1)
+                            Text("\(Int(cp.km)) km").font(.caption2).foregroundStyle(.secondary)
+                        }.frame(width: 86).padding(.vertical, 8)
+                         .background(Color.secondary.opacity(0.08))
+                         .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain)
+                }
             }
-            Text(sinceText).font(.caption).foregroundStyle(.secondary)
         }
-        VStack(alignment:.leading, spacing:8) {
-            Label("Props: \(progress.props)", systemImage:"backpack").font(.headline)
-            Text(propsText)
-                .font(.subheadline).foregroundStyle(.secondary)
-        }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(Color.secondary.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius:16))
-        VStack(alignment:.leading, spacing:10) {
-            Text("Choose a route").font(.title3.bold())
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
             ForEach(AdventureRoute.all) { r in
-                Button { routeID = r.id; sinceStamp = m.today.timeIntervalSince1970; buddyKm = 0 } label: {
-                    HStack { VStack(alignment:.leading,spacing:2){ Text(r.name).font(.headline); Text("\(r.region) · about \(Int(r.distanceKm)) km").font(.caption).foregroundStyle(.secondary) }
-                             Spacer(); if r.id == routeID { Image(systemName:"checkmark.circle.fill").foregroundStyle(.teal) } }
+                Button { routeID = r.id } label: {
+                    HStack {
+                        Text("\(r.flag) \(r.name)").font(.subheadline.bold()).lineLimit(1)
+                        Spacer()
+                        Text("~\(Int(r.distanceKm)) km").font(.caption).foregroundStyle(.secondary)
+                        if r.id == route.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.orange) }
+                    }.padding(12)
+                     .background(Color.secondary.opacity(r.id == route.id ? 0.16 : 0.07))
+                     .clipShape(RoundedRectangle(cornerRadius: 14))
                 }.buttonStyle(.plain)
             }
-            Text("Choosing a route starts it today. Switching simply starts a new walk — no penalty, and your training plan is untouched.")
-                .font(.caption).foregroundStyle(.secondary)
         }
-        DisclosureGroup("Walk with a buddy (optional)") {
-            Toggle("Add a buddy's distance", isOn: $buddyOn)
-            if buddyOn {
-                Stepper(String(format:"Buddy distance: %.0f km", buddyKm), value: $buddyKm, in: 0...2000, step: 1)
-                Text("Local to this phone only, added by hand for now. The route is fully finishable solo; a buddy just walks beside you.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        Button("Restart this route from today") { sinceStamp = m.today.timeIntervalSince1970; buddyKm = 0 }.buttonStyle(.bordered)
-    }.padding() }.navigationTitle("Adventure").refreshable { await m.refresh() } } }
+    }.padding() }
+    .navigationTitle("Adventure")
+    .refreshable { await m.refresh() }
+    .onAppear { camera = .region(AdventureMapView.region(for: route)) }
+    .onChange(of: routeID) { _, _ in camera = .region(AdventureMapView.region(for: route)) }
+    .sheet(item: $scenery) { cp in AdventureSceneryView(checkpoint: cp) }
+    } }
 }
-// Simple winding-path map: waypoints as stops, a marker at your fraction.
-struct AdventureMap: View {
-    let route: AdventureRoute; let fraction: Double
+// Real map: 🟠 travelled · 🟢 revealed · 🌫️ fogged ahead.
+struct AdventureMapView: View {
+    let route: AdventureRoute
+    let progress: AdventureProgress
+    @Binding var camera: MapCameraPosition
+    var onTapCheckpoint: (AdventureCheckpoint) -> Void
+    static func region(for route: AdventureRoute) -> MKCoordinateRegion {
+        let lats = route.checkpoints.map(\.lat), lons = route.checkpoints.map(\.lon)
+        let center = CLLocationCoordinate2D(latitude: ((lats.min() ?? 0) + (lats.max() ?? 0)) / 2,
+                                            longitude: ((lons.min() ?? 0) + (lons.max() ?? 0)) / 2)
+        let span = MKCoordinateSpan(latitudeDelta: max(0.4, ((lats.max() ?? 0) - (lats.min() ?? 0)) * 1.25),
+                                    longitudeDelta: max(0.4, ((lons.max() ?? 0) - (lons.min() ?? 0)) * 1.25))
+        return MKCoordinateRegion(center: center, span: span)
+    }
+    // Polyline points between two km marks along the route.
+    func line(from: Double, to: Double) -> [CLLocationCoordinate2D] {
+        guard to > from else { return [] }
+        var pts = [Adventure.position(route: route, km: from).coordinate]
+        pts += route.checkpoints.filter { $0.km > from && $0.km < to }.map(\.coordinate)
+        pts.append(Adventure.position(route: route, km: to).coordinate)
+        return pts
+    }
     var body: some View {
-        GeometryReader { geo in
-            let pts = points(in: geo.size)
-            ZStack {
-                Path { p in
-                    guard let first = pts.first else { return }
-                    p.move(to: first)
-                    for i in 1..<pts.count {
-                        let prev = pts[i-1], cur = pts[i]
-                        p.addCurve(to: cur,
-                                   control1: CGPoint(x:(prev.x+cur.x)/2, y:prev.y),
-                                   control2: CGPoint(x:(prev.x+cur.x)/2, y:cur.y))
-                    }
-                }.stroke(Color.teal.opacity(0.55), style: StrokeStyle(lineWidth:3, lineCap:.round, dash:[2,6]))
-                ForEach(pts.indices, id:\.self) { i in
-                    let pt = pts[i]
-                    VStack(spacing:2) {
-                        Image(systemName: i == 0 ? "tent" : i == pts.count-1 ? "flag" : "mappin")
-                            .font(.caption).foregroundStyle(.teal)
-                        Text(route.waypoints[i]).font(.system(size:9)).foregroundStyle(.secondary)
-                            .lineLimit(1).frame(width:76)
-                    }.position(x:pt.x, y:pt.y)
-                }
-                let pos = position(in: geo.size)
-                Image(systemName:"figure.hiking").font(.title3)
-                    .padding(6).background(Color.white)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.teal, lineWidth:2))
-                    .position(pos)
+        let done = min(progress.kmDone, route.distanceKm)
+        let revealed = max(done, progress.revealedKm)
+        Map(position: $camera) {
+            if line(from: 0, to: done).count > 1 {
+                MapPolyline(coordinates: line(from: 0, to: done)).stroke(Color.orange, lineWidth: 5)
             }
-        }.accessibilityElement(children:.ignore)
-         .accessibilityLabel("\(route.name) map, \(Int(fraction*100)) percent explored")
-    }
-    func points(in size: CGSize) -> [CGPoint] {
-        let n = max(2, route.waypoints.count)
-        return (0..<n).map { i in
-            let t = Double(i)/Double(n-1)
-            return CGPoint(x: 44 + CGFloat(t)*(size.width-88),
-                           y: size.height/2 + CGFloat(sin(t*Double.pi*2.2))*size.height*0.26)
+            if line(from: done, to: revealed).count > 1 {
+                MapPolyline(coordinates: line(from: done, to: revealed)).stroke(Color.teal, lineWidth: 4)
+            }
+            if line(from: revealed, to: route.distanceKm).count > 1 {
+                MapPolyline(coordinates: line(from: revealed, to: route.distanceKm))
+                    .stroke(Color.gray.opacity(0.8), style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [2, 8]))
+            }
+            ForEach(route.checkpoints.filter { $0.km > revealed }) { cp in
+                MapCircle(center: cp.coordinate, radius: max(9000, route.distanceKm * 35))
+                    .foregroundStyle(Color.gray.opacity(0.32))
+            }
+            ForEach(route.checkpoints) { cp in
+                Annotation(cp.name, coordinate: cp.coordinate) {
+                    Button { onTapCheckpoint(cp) } label: {
+                        Text(cp.km <= progress.kmDone ? "📸" : cp.km <= progress.revealedKm ? "👀" : "🔒")
+                            .font(.caption).padding(5)
+                            .background(Color.white.opacity(0.9)).clipShape(Circle())
+                    }.buttonStyle(.plain)
+                }
+            }
+            if revealed < route.distanceKm {
+                Annotation("Fog", coordinate: Adventure.position(route: route, km: revealed).coordinate) {
+                    Text("🌫️").font(.title3)
+                }
+            }
+            Annotation("You", coordinate: Adventure.position(route: route, km: done).coordinate) {
+                Text("🐺").font(.title2).padding(6)
+                    .background(Color.white).clipShape(Circle())
+                    .overlay(Circle().stroke(Color.orange, lineWidth: 3))
+            }
         }
+        .mapStyle(.standard(elevation: .realistic))
+        .accessibilityLabel("\(route.name) map, \(Int(progress.fraction * 100)) percent")
     }
-    func position(in size: CGSize) -> CGPoint {
-        let pts = points(in:size); let f = min(1,max(0,fraction))
-        let scaled = f*Double(pts.count-1); let i = min(pts.count-2, Int(scaled))
-        let local = scaled-Double(i)
-        return CGPoint(x: pts[i].x+(pts[i+1].x-pts[i].x)*CGFloat(local),
-                       y: pts[i].y+(pts[i+1].y-pts[i].y)*CGFloat(local))
+}
+// 📸 Scenery: satellite zoom on the real place.
+struct AdventureSceneryView: View {
+    let checkpoint: AdventureCheckpoint
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("📸 \(checkpoint.name)").font(.title3.bold())
+                Spacer()
+                Text("\(Int(checkpoint.km)) km").font(.headline).foregroundStyle(.secondary)
+            }
+            Map(initialPosition: .region(MKCoordinateRegion(
+                center: checkpoint.coordinate,
+                span: MKCoordinateSpan(latitudeDelta: 0.09, longitudeDelta: 0.09)))) {
+                Annotation(checkpoint.name, coordinate: checkpoint.coordinate) {
+                    Text("📸").font(.title2).padding(6)
+                        .background(Color.white.opacity(0.9)).clipShape(Circle())
+                }
+            }
+            .mapStyle(.hybrid(elevation: .realistic))
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+        }.padding()
     }
 }
 
