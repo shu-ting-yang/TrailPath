@@ -437,10 +437,10 @@ struct LogView: View {
 }
 
 // MARK: - Adventure tab (removable, visual only)
-// 🗺️ real map · 🏃 km → 🐺 moves → 📸 · 🏋️ ✅ → 🌫️ clears.
-// Read-only: never changes the plan. State is local UserDefaults
-// only, so deleting this view + the Adventure section in Plan.swift
-// removes the feature without touching plan data.
+// Custom painted Coast to Coast prototype. Read-only: never changes
+// the plan, goals or calendar. Fog covers everything ahead; foot km
+// moves the characters, strength clears fog, elevation opens
+// viewpoints, rest builds camp, checkpoints give postcard/stamp/spirit.
 extension AdventureCheckpoint {
     var coordinate: CLLocationCoordinate2D { .init(latitude: lat, longitude: lon) }
 }
@@ -449,18 +449,13 @@ extension AdventurePoint {
 }
 struct AdventureView: View {
     @EnvironmentObject var m: Model
-    @AppStorage("adventureRouteID") private var routeID = AdventureRoute.fallback.id
+    @AppStorage("adventureRouteID") private var routeID = "coast-to-coast"
     @AppStorage("adventureSince") private var sinceStamp = 0.0
     @AppStorage("adventureSinceByRoute") private var sinceByRouteJSON = ""
-    @AppStorage("adventureIcon") private var myIcon = Adventure.defaultIcon
-    // Team icons travelling together at the shared team km; a second
-    // member's icon joins this list later, same position.
-    var teamIcons: [String] { [myIcon] }
+    @AppStorage("adventureCharacter") private var character = Adventure.defaultIcon
     @State private var camera: MapCameraPosition = .automatic
     @State private var scenery: AdventureCheckpoint?
     var route: AdventureRoute { AdventureRoute.named(routeID) }
-    // Per-route start dates, so switching routes never wipes another
-    // route's progress. The old single start date seeds every route.
     var sinceByRoute: [String: Double] {
         (try? JSONDecoder().decode([String: Double].self, from: Data(sinceByRouteJSON.utf8))) ?? [:]
     }
@@ -480,54 +475,62 @@ struct AdventureView: View {
                            done: m.state.done, state: m.state,
                            since: since, today: m.today)
     }
-    func icon(_ cp: AdventureCheckpoint) -> String {
-        if cp.km <= progress.kmDone { return "📸" }
-        if cp.km <= progress.revealedKm { return "👀" }
-        return "🔒"
+    func symbol(_ cp: AdventureCheckpoint) -> String {
+        if cp.km <= progress.kmDone { return "photo" }
+        if cp.km <= progress.revealedKm { return "eye" }
+        return "lock.fill"
     }
     var body: some View { NavigationStack { ScrollView { VStack(alignment: .leading, spacing: 14) {
         HStack {
-            Text("\(route.flag) \(route.name)").font(.title2.bold())
+            Text(route.name).font(.title2.bold())
             Spacer()
             Text("\(Int(progress.kmDone)) / ~\(Int(route.distanceKm)) km").font(.headline)
-            if progress.finished { Text("🏁").font(.headline) }
+            if progress.finished { Image(systemName: "flag.checkered").font(.headline) }
         }
-        AdventureMapView(route: route, progress: progress, teamIcons: teamIcons, camera: $camera) { cp in
-            if cp.km <= max(progress.kmDone, progress.revealedKm) { scenery = cp }
-        }
-        .frame(height: 430)
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        ProgressView(value: progress.fraction).tint(.orange)
-        HStack(spacing: 18) {
-            Text("🏃 \(Int(progress.kmDone)) km")
-            Text("🏋️ ×\(progress.strengthSessions)")
-            Text("🌫️ → \(Int(progress.revealedKm)) km")
-            Spacer()
-            Button { restartRoute() } label: {
-                Image(systemName: "arrow.counterclockwise")
-            }.accessibilityLabel("Restart route from today")
-        }.font(.headline)
-        HStack(spacing: 10) {
-            ForEach(Adventure.teamIcons, id: \.self) { icon in
-                Button { myIcon = icon } label: {
-                    Text(icon).font(.title2).padding(6)
-                        .background(Color.secondary.opacity(myIcon == icon ? 0.18 : 0.06))
-                        .clipShape(Circle())
-                        .overlay(Circle().stroke(Color.orange, lineWidth: myIcon == icon ? 3 : 0))
-                }.buttonStyle(.plain)
-                 .accessibilityLabel("Choose icon \(icon)")
+        if route.id == "coast-to-coast" {
+            AdventurePaintedMapView(route: route, progress: progress)
+                .frame(height: 560)
+                .clipShape(RoundedRectangle(cornerRadius: 20))
+        } else {
+            AdventureMapView(route: route, progress: progress, camera: $camera) { cp in
+                if cp.km <= max(progress.kmDone, progress.revealedKm) { scenery = cp }
             }
+            .frame(height: 430)
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+        }
+        ProgressView(value: progress.fraction).tint(.orange)
+        HStack(spacing: 16) {
+            Label("\(Int(progress.kmDone)) km", systemImage: "figure.walk")
+            Label("\(progress.strengthSessions)", systemImage: "dumbbell")
+            Label("\(Int(progress.revealedKm)) km", systemImage: "cloud.fog")
+            Spacer()
+            Button { restartRoute() } label: { Image(systemName: "arrow.counterclockwise") }
+                .accessibilityLabel("Restart route from today")
+        }.font(.headline)
+        HStack(spacing: 12) {
+            ForEach(Adventure.teamIcons, id: \.self) { name in
+                Button { character = name } label: {
+                    AdventureCharacterView(name: name, walking: false)
+                        .frame(width: 74, height: 54)
+                        .padding(6)
+                        .background(Color.secondary.opacity(character == name ? 0.18 : 0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.orange, lineWidth: character == name ? 3 : 0))
+                }.buttonStyle(.plain).accessibilityLabel("Choose \(name)")
+            }
+            Text("Wolf and penguin travel together.").font(.subheadline).foregroundStyle(.secondary)
             Spacer()
         }
+        AdventureRewardsView(route: route, progress: progress)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 ForEach(route.checkpoints) { cp in
                     Button {
                         if cp.km <= max(progress.kmDone, progress.revealedKm) { scenery = cp }
                     } label: {
-                        VStack(spacing: 2) {
-                            Text(icon(cp)).font(.title3)
-                            Text(cp.name).font(.caption2).lineLimit(1)
+                        VStack(spacing: 3) {
+                            Image(systemName: symbol(cp)).font(.title3)
+                            Text(cp.km <= progress.revealedKm ? cp.name : "Hidden").font(.caption2).lineLimit(1)
                             Text("\(Int(cp.km)) km").font(.caption2).foregroundStyle(.secondary)
                         }.frame(width: 86).padding(.vertical, 8)
                          .background(Color.secondary.opacity(0.08))
@@ -540,7 +543,7 @@ struct AdventureView: View {
             ForEach(AdventureRoute.all) { r in
                 Button { routeID = r.id } label: {
                     HStack {
-                        Text("\(r.flag) \(r.name)").font(.subheadline.bold()).lineLimit(1)
+                        Text(r.name).font(.subheadline.bold()).lineLimit(1)
                         Spacer()
                         Text("~\(Int(r.distanceKm)) km").font(.caption).foregroundStyle(.secondary)
                         if r.id == route.id { Image(systemName: "checkmark.circle.fill").foregroundStyle(.orange) }
@@ -555,14 +558,146 @@ struct AdventureView: View {
     .refreshable { await m.refresh() }
     .onAppear { camera = .region(AdventureMapView.region(for: route)) }
     .onChange(of: routeID) { _, _ in camera = .region(AdventureMapView.region(for: route)) }
-    .sheet(item: $scenery) { cp in AdventureSceneryView(checkpoint: cp) }
+    .sheet(item: $scenery) { cp in AdventureSceneryView(checkpoint: cp, progress: progress) }
     } }
 }
-// Real map: 🟠 travelled · 🟢 revealed · 🌫️ fogged ahead.
+struct AdventureRewardsView: View {
+    let route: AdventureRoute
+    let progress: AdventureProgress
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                rewardCard(symbol: "binoculars", title: "Viewpoint",
+                           value: "\(progress.viewpoints) open",
+                           detail: "\(Int(progress.elevationGain)) m climbed")
+                rewardCard(symbol: "tent", title: "Camp",
+                           value: "Level \(progress.campLevel)",
+                           detail: campDetail)
+                rewardCard(symbol: "envelope.open", title: "Postcards",
+                           value: "\(progress.unlockedCount) / \(route.checkpoints.count)",
+                           detail: "Stamp and spirit at each checkpoint")
+            }
+            ProgressView(value: progress.viewpointProgress).tint(.teal)
+            Text("Next viewpoint at \(Int(Double(progress.viewpoints + 1) * Adventure.elevationPerViewpoint)) m elevation. Rest builds camp and loses nothing.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    var campDetail: String {
+        ["Lantern waiting", "Lantern lit", "Fire lit", "Tent pitched", "Cooking pot on", "Spirit companion"][min(progress.campLevel, 5)]
+    }
+    func rewardCard(symbol: String, title: String, value: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Image(systemName: symbol).font(.title3).foregroundStyle(.orange)
+            Text(title).font(.caption.bold())
+            Text(value).font(.subheadline.bold()).lineLimit(1)
+            Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
+         .background(Color.secondary.opacity(0.08))
+         .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+struct AdventureCharacterView: View {
+    let name: String
+    var walking = true
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.12)) { context in
+            let tick = walking ? Int(context.date.timeIntervalSinceReferenceDate / 0.12) : 0
+            let phase = Double(tick % 8) / 8.0 * Double.pi * 2
+            ZStack(alignment: .bottom) {
+                if walking {
+                    HStack(spacing: 10) {
+                        Capsule().fill(Color.brown.opacity(tick % 2 == 0 ? 0.55 : 0.15)).frame(width: 12, height: 4)
+                        Capsule().fill(Color.brown.opacity(tick % 2 == 0 ? 0.15 : 0.55)).frame(width: 12, height: 4)
+                    }.offset(y: 5)
+                }
+                AdventureAssetImage(name: assetName(frame: tick)).scaledToFit()
+                    .rotationEffect(.degrees(walking ? sin(phase) * (name == "penguin" ? 7 : 2) : 0), anchor: .bottom)
+                    .offset(x: walking ? sin(phase) * (name == "penguin" ? 3 : 1) : 0,
+                            y: walking ? -abs(sin(phase)) * (name == "penguin" ? 7 : 4) : 0)
+            }
+        }
+    }
+    func assetName(frame: Int) -> String {
+        if name == "penguin" { return "AdventurePenguin\(abs(frame) % 4)" }
+        return "AdventureWolf\(abs(frame) % 7)"
+    }
+}
+struct AdventurePaintedMapView: View {
+    let route: AdventureRoute
+    let progress: AdventureProgress
+    // Normalised points following the painted dotted path, start at
+    // the harbour village and winding up through the map.
+    static let path: [CGPoint] = [
+        .init(x: 0.82, y: 0.80), .init(x: 0.70, y: 0.75), .init(x: 0.55, y: 0.72),
+        .init(x: 0.43, y: 0.70), .init(x: 0.38, y: 0.64), .init(x: 0.45, y: 0.58),
+        .init(x: 0.55, y: 0.55), .init(x: 0.62, y: 0.48), .init(x: 0.58, y: 0.43),
+        .init(x: 0.48, y: 0.45), .init(x: 0.36, y: 0.47), .init(x: 0.28, y: 0.42),
+        .init(x: 0.24, y: 0.36), .init(x: 0.30, y: 0.31), .init(x: 0.20, y: 0.27),
+        .init(x: 0.16, y: 0.22), .init(x: 0.28, y: 0.18), .init(x: 0.42, y: 0.16),
+        .init(x: 0.55, y: 0.22), .init(x: 0.62, y: 0.30), .init(x: 0.72, y: 0.34),
+        .init(x: 0.84, y: 0.30), .init(x: 0.92, y: 0.24), .init(x: 0.84, y: 0.18),
+        .init(x: 0.72, y: 0.16), .init(x: 0.62, y: 0.20)
+    ]
+    func point(fraction: Double, size: CGSize) -> CGPoint {
+        let pts = Self.path
+        let scaled = min(max(fraction, 0), 1) * Double(pts.count - 1)
+        let i = min(Int(scaled), pts.count - 2)
+        let t = scaled - Double(i)
+        return CGPoint(x: (pts[i].x + (pts[i + 1].x - pts[i].x) * t) * size.width,
+                       y: (pts[i].y + (pts[i + 1].y - pts[i].y) * t) * size.height)
+    }
+    var body: some View {
+        GeometryReader { geo in
+            let size = geo.size
+            let doneFraction = route.distanceKm > 0 ? min(progress.kmDone / route.distanceKm, 1) : 0
+            let revealedFraction = route.distanceKm > 0 ? min(max(progress.revealedKm, progress.kmDone) / route.distanceKm, 1) : 0
+            let team = point(fraction: doneFraction, size: size)
+            ZStack {
+                AdventureAssetImage(name: "AdventureCoastMap").scaledToFill()
+                    .frame(width: size.width, height: size.height).clipped()
+                fogLayer(size: size, revealedFraction: revealedFraction)
+                ForEach(route.checkpoints) { cp in
+                    let f = route.distanceKm > 0 ? cp.km / route.distanceKm : 0
+                    let p = point(fraction: f, size: size)
+                    Image(systemName: cp.km <= progress.kmDone ? "photo.circle.fill" : cp.km <= progress.revealedKm ? "eye.circle.fill" : "lock.circle.fill")
+                        .font(.caption).foregroundStyle(.white, .black.opacity(0.55))
+                        .position(p)
+                }
+                if progress.campLevel > 0 {
+                    Image(systemName: "tent.fill").foregroundStyle(.orange)
+                        .position(x: team.x - 42, y: team.y + 24)
+                }
+                HStack(alignment: .bottom, spacing: -8) {
+                    AdventureCharacterView(name: "wolf").frame(width: 92, height: 64)
+                    AdventureCharacterView(name: "penguin").frame(width: 52, height: 70)
+                }
+                .shadow(color: .black.opacity(0.25), radius: 4, y: 3)
+                .position(x: team.x, y: team.y - 28)
+            }
+        }
+        .accessibilityLabel("Painted Coast to Coast map, \(Int(progress.fraction * 100)) percent, fog ahead")
+    }
+    func fogLayer(size: CGSize, revealedFraction: Double) -> some View {
+        Canvas { context, canvasSize in
+            var fog = Path(CGRect(origin: .zero, size: canvasSize))
+            let steps = 90
+            for step in 0...steps {
+                let f = revealedFraction * Double(step) / Double(steps)
+                let p = point(fraction: f, size: canvasSize)
+                let radius = 62.0
+                fog.addEllipse(in: CGRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2))
+            }
+            let start = point(fraction: 0, size: canvasSize)
+            fog.addEllipse(in: CGRect(x: start.x - 86, y: start.y - 86, width: 172, height: 172))
+            context.fill(fog, with: .color(Color(red: 0.93, green: 0.95, blue: 0.94).opacity(0.96)), style: FillStyle(eoFill: true))
+        }
+        .blur(radius: 7)
+        .allowsHitTesting(false)
+    }
+}
 struct AdventureMapView: View {
     let route: AdventureRoute
     let progress: AdventureProgress
-    let teamIcons: [String]
     @Binding var camera: MapCameraPosition
     var onTapCheckpoint: (AdventureCheckpoint) -> Void
     static func region(for route: AdventureRoute) -> MKCoordinateRegion {
@@ -573,7 +708,6 @@ struct AdventureMapView: View {
                                     longitudeDelta: max(0.4, ((lons.max() ?? 0) - (lons.min() ?? 0)) * 1.25))
         return MKCoordinateRegion(center: center, span: span)
     }
-    // Polyline points between two km marks along the route.
     func line(from: Double, to: Double) -> [CLLocationCoordinate2D] {
         guard to > from else { return [] }
         var pts = [Adventure.position(route: route, km: from).coordinate]
@@ -591,35 +725,19 @@ struct AdventureMapView: View {
             if line(from: done, to: revealed).count > 1 {
                 MapPolyline(coordinates: line(from: done, to: revealed)).stroke(Color.teal, lineWidth: 4)
             }
-            if line(from: revealed, to: route.distanceKm).count > 1 {
-                MapPolyline(coordinates: line(from: revealed, to: route.distanceKm))
-                    .stroke(Color.gray.opacity(0.8), style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [2, 8]))
-            }
-            ForEach(route.checkpoints.filter { $0.km > revealed }) { cp in
-                MapCircle(center: cp.coordinate, radius: max(9000, route.distanceKm * 35))
-                    .foregroundStyle(Color.gray.opacity(0.32))
-            }
             ForEach(route.checkpoints) { cp in
                 Annotation(cp.name, coordinate: cp.coordinate) {
                     Button { onTapCheckpoint(cp) } label: {
-                        Text(cp.km <= progress.kmDone ? "📸" : cp.km <= progress.revealedKm ? "👀" : "🔒")
-                            .font(.caption).padding(5)
+                        Image(systemName: cp.km <= progress.kmDone ? "photo" : cp.km <= progress.revealedKm ? "eye" : "lock.fill")
+                            .font(.caption).padding(6)
                             .background(Color.white.opacity(0.9)).clipShape(Circle())
                     }.buttonStyle(.plain)
                 }
             }
-            if revealed < route.distanceKm {
-                Annotation("Fog", coordinate: Adventure.position(route: route, km: revealed).coordinate) {
-                    Text("🌫️").font(.title3)
-                }
-            }
             Annotation("Team", coordinate: Adventure.position(route: route, km: done).coordinate) {
-                HStack(spacing: -4) {
-                    ForEach(teamIcons, id: \.self) { icon in
-                        Text(icon).font(.title2).padding(6)
-                            .background(Color.white).clipShape(Circle())
-                            .overlay(Circle().stroke(Color.orange, lineWidth: 3))
-                    }
+                HStack(alignment: .bottom, spacing: -8) {
+                    AdventureCharacterView(name: "wolf").frame(width: 76, height: 54)
+                    AdventureCharacterView(name: "penguin").frame(width: 44, height: 60)
                 }
             }
         }
@@ -627,26 +745,30 @@ struct AdventureMapView: View {
         .accessibilityLabel("\(route.name) map, \(Int(progress.fraction * 100)) percent")
     }
 }
-// 📸 Scenery: satellite zoom on the real place.
 struct AdventureSceneryView: View {
     let checkpoint: AdventureCheckpoint
+    var progress: AdventureProgress? = nil
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("📸 \(checkpoint.name)").font(.title3.bold())
+                Text(checkpoint.name).font(.title3.bold())
                 Spacer()
                 Text("\(Int(checkpoint.km)) km").font(.headline).foregroundStyle(.secondary)
             }
-            Map(initialPosition: .region(MKCoordinateRegion(
-                center: checkpoint.coordinate,
-                span: MKCoordinateSpan(latitudeDelta: 0.09, longitudeDelta: 0.09)))) {
-                Annotation(checkpoint.name, coordinate: checkpoint.coordinate) {
-                    Text("📸").font(.title2).padding(6)
-                        .background(Color.white.opacity(0.9)).clipShape(Circle())
-                }
+            ZStack(alignment: .bottomLeading) {
+                AdventureAssetImage(name: "AdventureCoastMap").scaledToFill()
+                    .frame(height: 300).clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Postcard collected", systemImage: "envelope.open")
+                    Label("Route stamp added", systemImage: "seal")
+                    Label("Spirit joined camp", systemImage: "sparkles")
+                }.font(.subheadline.bold()).padding(12)
+                 .background(Color.white.opacity(0.88))
+                 .clipShape(RoundedRectangle(cornerRadius: 14)).padding(12)
             }
-            .mapStyle(.hybrid(elevation: .realistic))
-            .clipShape(RoundedRectangle(cornerRadius: 18))
+            Text("Checkpoint reward placeholder. Painted postcard, stamp and collectible spirit will be generated per checkpoint after prototype approval.")
+                .font(.caption).foregroundStyle(.secondary)
         }.padding()
     }
 }
