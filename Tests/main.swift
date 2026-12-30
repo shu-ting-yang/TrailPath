@@ -182,4 +182,27 @@ check(decodedOld.sessionHour==18 && decodedOld.sessionMinute==30,"old local stat
 let restRow=Planner.session(Days.date("2026-12-28"),PlanState(),today:today)
 check(Planner.sessionStart(restRow,PlanState())==Days.day(restRow.date),"all-day rest stays all-day")
 
+
+// Adventure prototype: distance progress, props, solo finish, no penalty
+let advRoute=AdventureRoute.named("inca-trail")
+check(advRoute.distanceKm==43 && AdventureRoute.all.count>=6,"adventure routes include Brazil and world routes")
+check(AdventureRoute.all.contains{$0.region.contains("Brazil")},"a Brazil route is available")
+var advState=PlanState()
+let advActs=[
+ Activity(id:"health-1",start:Days.date("2027-01-05"),minutes:60,km:10,elevation:nil,hr:nil,sport:.run,title:"Run",source:"test"),
+ Activity(id:"health-2",start:Days.date("2027-01-06"),minutes:45,km:nil,elevation:nil,hr:nil,sport:.strength,title:"Strength",source:"test"),
+ Activity(id:"health-3",start:Days.date("2026-12-01"),minutes:60,km:99,elevation:nil,hr:nil,sport:.run,title:"Old",source:"test"),
+ Activity(id:"health-4",start:Days.date("2027-01-07"),minutes:30,km:5,elevation:nil,hr:nil,sport:.hike,title:"Hike",source:"test")]
+let adv=Adventure.progress(route:advRoute,activities:advActs,done:[],state:advState,since:Days.date("2027-01-01"),buddyKm:0,today:Days.date("2027-01-10"))
+check(adv.routeKm==15 && adv.totalKm==15,"adventure counts foot km since start only")
+check(adv.props==1 && adv.supportSessions==1,"strength session earns one prop")
+check(!adv.finished && adv.remainingKm==28,"adventure remaining distance")
+check(adv.nextWaypoint != nil,"adventure next waypoint shown")
+let advBuddy=Adventure.progress(route:advRoute,activities:advActs,done:[],state:advState,since:Days.date("2027-01-01"),buddyKm:28,today:Days.date("2027-01-10"))
+check(advBuddy.finished && advBuddy.fraction==1,"buddy distance can complete route")
+let advSolo=Adventure.progress(route:advRoute,activities:[Activity(id:"health-9",start:Days.date("2027-01-05"),minutes:300,km:43,elevation:nil,hr:nil,sport:.trail,title:"Long",source:"test")],done:[],state:advState,since:Days.date("2027-01-01"),buddyKm:0,today:Days.date("2027-01-10"))
+check(advSolo.finished,"route is solo-completable without buddy")
+let advRest=Adventure.progress(route:advRoute,activities:advActs,done:[],state:advState,since:Days.date("2027-01-01"),buddyKm:0,today:Days.date("2027-03-01"))
+check(advRest.totalKm==adv.totalKm,"resting loses no adventure progress")
+
 print("\n\(n) checks passed.")
