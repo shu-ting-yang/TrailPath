@@ -529,7 +529,7 @@ struct AdventureMap: View {
                                    control1: CGPoint(x:(prev.x+cur.x)/2, y:prev.y),
                                    control2: CGPoint(x:(prev.x+cur.x)/2, y:cur.y))
                     }
-                }.stroke(Color.teal.opacity(0.55), style: StrokeStyle(lineWidth:3, dash:[2,6], lineCap:.round))
+                }.stroke(Color.teal.opacity(0.55), style: StrokeStyle(lineWidth:3, lineCap:.round, dash:[2,6]))
                 ForEach(pts.indices, id:\.self) { i in
                     let pt = pts[i]
                     VStack(spacing:2) {
