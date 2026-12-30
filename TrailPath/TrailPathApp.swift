@@ -453,6 +453,11 @@ struct AdventureView: View {
                            done: m.state.done, state: m.state, since: since,
                            buddyKm: buddyOn ? buddyKm : 0, today: m.today)
     }
+    var propsText: String {
+        var text = "Each strength or cross-training session earns a prop. Props gently settle checkpoint encounters along the way — " + String(progress.encountersMet) + " settled so far"
+        if progress.encountersAhead > 0 { text += ", " + String(progress.encountersAhead) + " waiting patiently (nothing is blocked)" }
+        return text + ". No fighting, no failing."
+    }
     var sinceText: String {
         var text = "Since " + since.formatted(date:.abbreviated,time:.omitted) + ": " + String(progress.footSessions) + " foot sessions counted"
         if buddyOn { text += String(format:" · buddy %.1f km added", progress.buddyKm) }
@@ -482,7 +487,7 @@ struct AdventureView: View {
         }
         VStack(alignment:.leading, spacing:8) {
             Label("Props: \(progress.props)", systemImage:"backpack").font(.headline)
-            Text("Each strength or cross-training session earns a prop. Props gently settle checkpoint encounters along the way — \(progress.encountersMet) settled so far\(progress.encountersAhead > 0 ? ", \(progress.encountersAhead) waiting patiently (nothing is blocked)" : ""). No fighting, no failing.")
+            Text(propsText)
                 .font(.subheadline).foregroundStyle(.secondary)
         }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(Color.secondary.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius:16))
