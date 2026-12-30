@@ -647,48 +647,48 @@ struct AdventureRoute: Identifiable, Equatable {
     var id: String; var flag: String; var name: String
     var distanceKm: Double; var checkpoints: [AdventureCheckpoint]
     static let all: [AdventureRoute] = [
-        .init(id: "larapinta", flag: "🇦🇺", name: "Larapinta", distanceKm: 231, checkpoints: [
+        .init(id: "larapinta", flag: "", name: "Larapinta", distanceKm: 231, checkpoints: [
             .init("Alice Springs", 0, -23.70, 133.88), .init("Simpsons Gap", 25, -23.67, 133.72),
             .init("Standley Chasm", 65, -23.72, 133.47), .init("Ellery Creek", 130, -23.78, 133.07),
             .init("Ormiston Gorge", 180, -23.63, 132.73), .init("Redbank Gorge", 215, -23.56, 132.52),
             .init("Mount Sonder", 231, -23.60, 132.47)]),
-        .init(id: "coast-to-coast", flag: "🇬🇧", name: "Coast to Coast", distanceKm: 306, checkpoints: [
+        .init(id: "coast-to-coast", flag: "", name: "Coast to Coast", distanceKm: 306, checkpoints: [
             .init("St Bees", 0, 54.49, -3.59), .init("Ennerdale Bridge", 24, 54.53, -3.43),
             .init("Grasmere", 62, 54.46, -3.02), .init("Patterdale", 77, 54.53, -2.93),
             .init("Shap", 102, 54.53, -2.68), .init("Kirkby Stephen", 134, 54.47, -2.35),
             .init("Reeth", 152, 54.39, -1.94), .init("Richmond", 170, 54.40, -1.74),
             .init("Ingleby Cross", 215, 54.42, -1.31), .init("Blakey Ridge", 247, 54.39, -0.97),
             .init("Grosmont", 268, 54.44, -0.72), .init("Robin Hood's Bay", 306, 54.43, -0.53)]),
-        .init(id: "john-muir", flag: "🇺🇸", name: "John Muir Trail", distanceKm: 340, checkpoints: [
+        .init(id: "john-muir", flag: "", name: "John Muir Trail", distanceKm: 340, checkpoints: [
             .init("Yosemite Valley", 0, 37.73, -119.56), .init("Tuolumne Meadows", 37, 37.87, -119.35),
             .init("Reds Meadow", 97, 37.62, -119.08), .init("Muir Trail Ranch", 177, 37.27, -118.88),
             .init("Muir Pass", 225, 37.11, -118.67), .init("Rae Lakes", 275, 36.82, -118.41),
             .init("Forester Pass", 310, 36.69, -118.37), .init("Mount Whitney", 340, 36.58, -118.29)]),
-        .init(id: "kungsleden", flag: "🇸🇪", name: "Kungsleden", distanceKm: 450, checkpoints: [
+        .init(id: "kungsleden", flag: "", name: "Kungsleden", distanceKm: 450, checkpoints: [
             .init("Abisko", 0, 68.35, 18.82), .init("Alesjaure", 35, 68.15, 18.41),
             .init("Sälka", 60, 67.95, 18.29), .init("Nikkaluokta", 107, 67.85, 19.02),
             .init("Saltoluokta", 175, 67.40, 18.52), .init("Kvikkjokk", 245, 66.95, 17.72),
             .init("Jäkkvik", 320, 66.45, 16.97), .init("Ammarnäs", 385, 65.97, 16.20),
             .init("Hemavan", 450, 65.82, 15.09)]),
-        .init(id: "lycian-way", flag: "🇹🇷", name: "Lycian Way", distanceKm: 540, checkpoints: [
+        .init(id: "lycian-way", flag: "", name: "Lycian Way", distanceKm: 540, checkpoints: [
             .init("Ovacık", 0, 36.58, 29.15), .init("Kabak", 25, 36.47, 29.12),
             .init("Patara", 90, 36.27, 29.31), .init("Kalkan", 115, 36.27, 29.41),
             .init("Kaş", 155, 36.20, 29.64), .init("Demre", 215, 36.24, 29.98),
             .init("Finike", 255, 36.30, 30.15), .init("Adrasan", 330, 36.31, 30.47),
             .init("Çıralı", 375, 36.40, 30.48), .init("Tahtalı Dağı", 430, 36.54, 30.44),
             .init("Geyikbayırı", 540, 36.88, 30.46)]),
-        .init(id: "camino", flag: "🇪🇸", name: "Camino Francés", distanceKm: 770, checkpoints: [
+        .init(id: "camino", flag: "", name: "Camino Francés", distanceKm: 770, checkpoints: [
             .init("Saint-Jean-Pied-de-Port", 0, 43.16, -1.24), .init("Pamplona", 68, 42.82, -1.64),
             .init("Logroño", 161, 42.47, -2.45), .init("Burgos", 285, 42.34, -3.70),
             .init("León", 465, 42.60, -5.57), .init("Ponferrada", 565, 42.55, -6.59),
             .init("Sarria", 655, 42.78, -7.41), .init("Santiago de Compostela", 770, 42.88, -8.54)]),
-        .init(id: "gr10", flag: "🇫🇷", name: "GR10 Pyrenees", distanceKm: 920, checkpoints: [
+        .init(id: "gr10", flag: "", name: "GR10 Pyrenees", distanceKm: 920, checkpoints: [
             .init("Hendaye", 0, 43.37, -1.77), .init("Saint-Jean-Pied-de-Port", 100, 43.16, -1.24),
             .init("Lescun", 230, 42.94, -0.63), .init("Gavarnie", 380, 42.73, -0.01),
             .init("Bagnères-de-Luchon", 520, 42.79, 0.59), .init("Aulus-les-Bains", 620, 42.79, 1.34),
             .init("Mérens-les-Vals", 700, 42.65, 1.83), .init("Vernet-les-Bains", 830, 42.55, 2.39),
             .init("Banyuls-sur-Mer", 920, 42.48, 3.13)]),
-        .init(id: "shikoku-88", flag: "🇯🇵", name: "Shikoku 88", distanceKm: 1200, checkpoints: [
+        .init(id: "shikoku-88", flag: "", name: "Shikoku 88", distanceKm: 1200, checkpoints: [
             .init("Ryōzen-ji 1", 0, 34.16, 134.50), .init("Yakuō-ji 23", 150, 33.73, 134.53),
             .init("Cape Muroto", 240, 33.25, 134.18), .init("Kōchi", 380, 33.56, 133.53),
             .init("Cape Ashizuri", 560, 32.72, 133.02), .init("Uwajima", 710, 33.22, 132.56),
@@ -704,14 +704,18 @@ struct AdventureProgress: Equatable {
     var kmDone: Double; var fraction: Double; var finished: Bool
     var strengthSessions: Int; var revealedKm: Double
     var unlockedCount: Int
+    var elevationGain: Double = 0; var viewpoints: Int = 0
+    var viewpointProgress: Double = 0; var restDays: Int = 0
+    var campLevel: Int = 0
 }
 enum Adventure {
     static let fogPerStrengthKm = 25.0
     // One team, one shared km: each member picks an icon and all
     // icons travel together at the team position. No per-person
     // position or split km is ever shown.
-    static let teamIcons = ["🐺", "🐧", "🦊", "🦉", "🐻", "🦌", "🐐"]
-    static let defaultIcon = "🐺"
+    static let teamIcons = ["wolf", "penguin"]
+    static let defaultIcon = "wolf"
+    static let elevationPerViewpoint = 500.0
 
     /// Rule 1: foot km since `since` (known km only — missing distance
     /// is never invented) moves the wolf; passing a checkpoint
@@ -740,13 +744,23 @@ enum Adventure {
         let strength = max(imported, marked)
         let nextCheckpointKm = route.checkpoints.first { $0.km > kmDone }?.km ?? route.distanceKm
         let revealed = min(nextCheckpointKm, kmDone + Double(strength) * fogPerStrengthKm)
+        let elevation = mine.filter { $0.sport.foot }.compactMap(\.elevation).filter { $0 > 0 && $0 < 10000 }.reduce(0, +)
+        var rest = 0
+        for id in done where Days.date(id) >= start && Days.date(id) <= Days.day(today) {
+            if Planner.session(Days.date(id), state, today: today).sport == .rest { rest += 1 }
+        }
         return AdventureProgress(
             kmDone: kmDone,
             fraction: route.distanceKm > 0 ? min(1, kmDone / route.distanceKm) : 0,
             finished: kmDone >= route.distanceKm,
             strengthSessions: strength,
             revealedKm: revealed,
-            unlockedCount: route.checkpoints.filter { $0.km <= kmDone }.count)
+            unlockedCount: route.checkpoints.filter { $0.km <= kmDone }.count,
+            elevationGain: elevation,
+            viewpoints: Int(elevation / elevationPerViewpoint),
+            viewpointProgress: elevation.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint,
+            restDays: rest,
+            campLevel: min(5, rest))
     }
 
     /// Wolf position at `km` along the route, interpolated between
