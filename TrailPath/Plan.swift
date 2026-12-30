@@ -626,3 +626,83 @@ func syncDecision(localVersion: Int, dirty: Bool, remote: SyncDocument) -> SyncD
     if remote.version > localVersion { return dirty ? .conflict : .download }
     return .conflict                                            // cloud went backwards (e.g. reset): never auto-overwrite
 }
+
+// MARK: - Adventure (prototype, removable)
+// A laid-back gamified tab, deliberately decoupled from planning: it only
+// reads imported activities / done marks and never changes the plan, goals
+// or calendar. Removing the tab + this section removes the feature.
+// No deadline, streak, leaderboard or penalty: rest never loses progress,
+// and one person can finish every route alone. A buddy's distance is an
+// optional local-only addition, never required and never shared by the app.
+struct AdventureRoute: Identifiable, Equatable {
+    var id: String; var name: String; var region: String
+    var distanceKm: Double; var blurb: String; var waypoints: [String]
+    static let all: [AdventureRoute] = [
+        .init(id:"petropolis-teresopolis", name:"Petrópolis–Teresópolis Crossing", region:"Brazil · Serra dos Órgãos",
+              distanceKm:30, blurb:"A classic Brazilian mountain crossing over granite peaks and cloud forest.",
+              waypoints:["Petrópolis trailhead","Açu shelter","Portais de Hércules","Dedo de Deus viewpoint","Teresópolis"]),
+        .init(id:"inca-trail", name:"Inca Trail", region:"Peru · Andes",
+              distanceKm:43, blurb:"Stone steps and cloud forest to Machu Picchu through the Sun Gate.",
+              waypoints:["Km 82","Wayllabamba","Dead Woman's Pass","Phuyupatamarca","Sun Gate · Machu Picchu"]),
+        .init(id:"laugavegur", name:"Laugavegur Trail", region:"Iceland · Highlands",
+              distanceKm:55, blurb:"Rainbow rhyolite hills, black desert and green valleys.",
+              waypoints:["Landmannalaugar","Hrafntinnusker","Álftavatn","Emstrur","Þórsmörk"]),
+        .init(id:"overland", name:"Overland Track", region:"Australia · Tasmania",
+              distanceKm:65, blurb:"Alpine moorland and rainforest beneath Cradle Mountain.",
+              waypoints:["Cradle Mountain","Waterfall Valley","Pelion Plains","Kia Ora","Lake St Clair"]),
+        .init(id:"tmb", name:"Tour du Mont Blanc", region:"France · Italy · Switzerland",
+              distanceKm:170, blurb:"The full circuit of the Mont Blanc massif — the real one is already on your calendar.",
+              waypoints:["Les Houches","Les Contamines","Courmayeur","Champex","Trient","Les Houches"]),
+        .init(id:"camino", name:"Camino Francés", region:"Spain · Galicia",
+              distanceKm:780, blurb:"The long, gentle classic across northern Spain. A season, not a sprint.",
+              waypoints:["Saint-Jean-Pied-de-Port","Pamplona","Burgos","León","Sarria","Santiago de Compostela"]),
+    ]
+    static func named(_ id: String) -> AdventureRoute { all.first{$0.id==id} ?? all[0] }
+}
+struct AdventureProgress: Equatable {
+    var routeKm: Double; var buddyKm: Double; var totalKm: Double
+    var fraction: Double; var remainingKm: Double; var finished: Bool
+    var waypointIndex: Int; var nextWaypoint: String?
+    var props: Int; var encountersMet: Int; var encountersAhead: Int
+    var footSessions: Int; var supportSessions: Int
+}
+enum Adventure {
+    /// Foot distance since `since` (known km only — missing distance is
+    /// never invented), plus optional buddy km. Strength/cross sessions
+    /// (imported, or manually marked done on strength/cross plan days)
+    /// each earn one prop. Checkpoints sit at each waypoint; a prop
+    /// gently settles one encounter — no fighting, no failing, and an
+    /// encounter without a prop simply waits, blocking nothing.
+    static func progress(route: AdventureRoute, activities: [Activity],
+                         done: Set<String>, state: PlanState,
+                         since: Date, buddyKm: Double, today: Date) -> AdventureProgress {
+        let start = Days.day(since)
+        let mine = activities.filter { Days.day($0.start) >= start && Days.day($0.start) <= Days.day(today) }
+        let foot = mine.filter { $0.sport.foot }
+        let routeKm = foot.compactMap(\.km).filter { $0 > 0 && $0 < 300 }.reduce(0,+)
+        let supportImported = mine.filter { $0.sport == .strength || $0.sport == .cross }.count
+        var supportDone = 0
+        for id in done where Days.date(id) >= start && Days.date(id) <= Days.day(today) {
+            let row = Planner.session(Days.date(id), state, today: today)
+            if row.sport == .strength || row.sport == .cross { supportDone += 1 }
+        }
+        // Imported and manually-done can describe the same session; take
+        // the larger count rather than double-counting props.
+        let support = max(supportImported, supportDone)
+        let buddy = max(0, buddyKm)
+        let total = routeKm + buddy
+        let fraction = route.distanceKm > 0 ? min(1, total / route.distanceKm) : 0
+        let segments = max(1, route.waypoints.count - 1)
+        let reached = min(segments, Int(fraction * Double(segments)))
+        return AdventureProgress(
+            routeKm: routeKm, buddyKm: buddy, totalKm: total,
+            fraction: fraction,
+            remainingKm: max(0, route.distanceKm - total),
+            finished: total >= route.distanceKm,
+            waypointIndex: reached,
+            nextWaypoint: reached < segments ? route.waypoints[reached + 1] : nil,
+            props: support, encountersMet: min(support, reached),
+            encountersAhead: max(0, reached - support),
+            footSessions: foot.count, supportSessions: support)
+    }
+}

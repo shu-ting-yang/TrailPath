@@ -190,7 +190,7 @@ struct Root:View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     var body:some View {
         ZStack {
-            TabView { TodayView().tabItem { Label("Today",systemImage:"sun.max") }; ScheduleView().tabItem { Label("Plan",systemImage:"calendar") }; GoalsView().tabItem { Label("Goals",systemImage:"mountain.2") }; LogView().tabItem { Label("Progress",systemImage:"chart.bar.xaxis") }; SettingsView().tabItem { Label("Settings",systemImage:"gearshape") } }
+            TabView { TodayView().tabItem { Label("Today",systemImage:"sun.max") }; ScheduleView().tabItem { Label("Plan",systemImage:"calendar") }; GoalsView().tabItem { Label("Goals",systemImage:"mountain.2") }; LogView().tabItem { Label("Progress",systemImage:"chart.bar.xaxis") }; AdventureView().tabItem { Label("Adventure",systemImage:"map") }; SettingsView().tabItem { Label("Settings",systemImage:"gearshape") } }
                 .tint(Color(red:0.10,green:0.42,blue:0.36))
             if m.isLaunching {
                 LoadingView(step:m.launchStep,progress:m.launchProgress)
@@ -434,6 +434,129 @@ struct LogView: View {
         }
     }.navigationTitle("Progress").refreshable{await m.refresh()} } }
 }
+
+// MARK: - Adventure tab (prototype, removable)
+// Laid-back exploration driven by training already logged. No deadline,
+// streak or leaderboard; rest loses nothing; solo-completable. State is
+// local UserDefaults only, so deleting this view + the Adventure section
+// in Plan.swift removes the feature without touching plan data.
+struct AdventureView: View {
+    @EnvironmentObject var m: Model
+    @AppStorage("adventureRouteID") private var routeID = AdventureRoute.all[0].id
+    @AppStorage("adventureSince") private var sinceStamp = 0.0
+    @AppStorage("adventureBuddyKm") private var buddyKm = 0.0
+    @AppStorage("adventureBuddyOn") private var buddyOn = false
+    var route: AdventureRoute { AdventureRoute.named(routeID) }
+    var since: Date { sinceStamp > 0 ? Date(timeIntervalSince1970: sinceStamp) : m.today }
+    var progress: AdventureProgress {
+        Adventure.progress(route: route, activities: m.state.activities,
+                           done: m.state.done, state: m.state, since: since,
+                           buddyKm: buddyOn ? buddyKm : 0, today: m.today)
+    }
+    var sinceText: String {
+        var text = "Since " + since.formatted(date:.abbreviated,time:.omitted) + ": " + String(progress.footSessions) + " foot sessions counted"
+        if buddyOn { text += String(format:" · buddy %.1f km added", progress.buddyKm) }
+        return text + ". Distance counts only when Apple Health recorded it."
+    }
+    var body: some View { NavigationStack { ScrollView { VStack(alignment:.leading, spacing:18) {
+        VStack(alignment:.leading, spacing:5) {
+            Text(route.region.uppercased()).font(.caption.weight(.semibold)).tracking(1).foregroundStyle(.secondary)
+            Text(route.name).font(.title2.bold())
+            Text(route.blurb).font(.subheadline).foregroundStyle(.secondary)
+            Text("About \(Int(route.distanceKm)) km in the real world. Your running and hiking distance moves you along it, whenever it happens. There is no deadline and rest days lose nothing.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        AdventureMap(route: route, fraction: progress.fraction)
+            .frame(height: 190)
+            .background(.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
+        VStack(alignment:.leading, spacing:8) {
+            ProgressView(value: progress.fraction).tint(.teal)
+            if progress.finished {
+                Label("Route complete — pick another whenever you like.", systemImage:"flag.checkered").font(.headline)
+            } else {
+                Text(String(format:"%.1f of %.0f km · %.1f km to go", progress.totalKm, route.distanceKm, progress.remainingKm)).font(.headline)
+                if let next = progress.nextWaypoint { Text("Next stop: \(next)").font(.subheadline).foregroundStyle(.secondary) }
+            }
+            Text(sinceText).font(.caption).foregroundStyle(.secondary)
+        }
+        VStack(alignment:.leading, spacing:8) {
+            Label("Props: \(progress.props)", systemImage:"backpack").font(.headline)
+            Text("Each strength or cross-training session earns a prop. Props gently settle checkpoint encounters along the way — \(progress.encountersMet) settled so far\(progress.encountersAhead > 0 ? ", \(progress.encountersAhead) waiting patiently (nothing is blocked)" : ""). No fighting, no failing.")
+                .font(.subheadline).foregroundStyle(.secondary)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background(.thinMaterial,in:RoundedRectangle(cornerRadius:16))
+        VStack(alignment:.leading, spacing:10) {
+            Text("Choose a route").font(.title3.bold())
+            ForEach(AdventureRoute.all) { r in
+                Button { routeID = r.id; sinceStamp = m.today.timeIntervalSince1970; buddyKm = 0 } label: {
+                    HStack { VStack(alignment:.leading,spacing:2){ Text(r.name).font(.headline); Text("\(r.region) · about \(Int(r.distanceKm)) km").font(.caption).foregroundStyle(.secondary) }
+                             Spacer(); if r.id == routeID { Image(systemName:"checkmark.circle.fill").foregroundStyle(.teal) } }
+                }.buttonStyle(.plain)
+            }
+            Text("Choosing a route starts it today. Switching simply starts a new walk — no penalty, and your training plan is untouched.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        DisclosureGroup("Walk with a buddy (optional)") {
+            Toggle("Add a buddy's distance", isOn: $buddyOn)
+            if buddyOn {
+                Stepper(String(format:"Buddy distance: %.0f km", buddyKm), value: $buddyKm, in: 0...2000, step: 1)
+                Text("Local to this phone only, added by hand for now. The route is fully finishable solo; a buddy just walks beside you.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        Button("Restart this route from today") { sinceStamp = m.today.timeIntervalSince1970; buddyKm = 0 }.buttonStyle(.bordered)
+    }.padding() }.navigationTitle("Adventure").refreshable { await m.refresh() } } }
+}
+// Simple winding-path map: waypoints as stops, a marker at your fraction.
+struct AdventureMap: View {
+    let route: AdventureRoute; let fraction: Double
+    var body: some View {
+        GeometryReader { geo in
+            let pts = points(in: geo.size)
+            ZStack {
+                Path { p in
+                    guard let first = pts.first else { return }
+                    p.move(to: first)
+                    for i in 1..<pts.count {
+                        let prev = pts[i-1], cur = pts[i]
+                        p.addCurve(to: cur,
+                                   control1: CGPoint(x:(prev.x+cur.x)/2, y:prev.y),
+                                   control2: CGPoint(x:(prev.x+cur.x)/2, y:cur.y))
+                    }
+                }.stroke(Color.teal.opacity(0.55), style: StrokeStyle(lineWidth:3, dash:[2,6], lineCap:.round))
+                ForEach(Array(pts.enumerated()), id:\.offset) { i, pt in
+                    VStack(spacing:2) {
+                        Image(systemName: i == 0 ? "tent" : i == pts.count-1 ? "flag" : "mappin")
+                            .font(.caption).foregroundStyle(.teal)
+                        Text(route.waypoints[i]).font(.system(size:9)).foregroundStyle(.secondary)
+                            .lineLimit(1).frame(width:76)
+                    }.position(x:pt.x, y:pt.y)
+                }
+                let pos = position(in: geo.size)
+                Image(systemName:"figure.hiking").font(.title3)
+                    .padding(6).background(.background, in:Circle())
+                    .overlay(Circle().stroke(Color.teal, lineWidth:2))
+                    .position(pos)
+            }
+        }.accessibilityElement(children:.ignore)
+         .accessibilityLabel("\(route.name) map, \(Int(fraction*100)) percent explored")
+    }
+    func points(in size: CGSize) -> [CGPoint] {
+        let n = max(2, route.waypoints.count)
+        return (0..<n).map { i in
+            let t = Double(i)/Double(n-1)
+            return CGPoint(x: 44 + CGFloat(t)*(size.width-88),
+                           y: size.height/2 + CGFloat(sin(t*Double.pi*2.2))*size.height*0.26)
+        }
+    }
+    func position(in size: CGSize) -> CGPoint {
+        let pts = points(in:size); let f = min(1,max(0,fraction))
+        let scaled = f*Double(pts.count-1); let i = min(pts.count-2, Int(scaled))
+        let local = scaled-Double(i)
+        return CGPoint(x: pts[i].x+(pts[i+1].x-pts[i].x)*CGFloat(local),
+                       y: pts[i].y+(pts[i+1].y-pts[i].y)*CGFloat(local))
+    }
+}
+
 struct SettingsView:View {
     @EnvironmentObject var m:Model; @State private var manualStart=Days.day(Date())
     var body:some View { NavigationStack { Form {
