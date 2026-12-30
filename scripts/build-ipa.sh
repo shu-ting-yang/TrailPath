@@ -13,14 +13,19 @@ mkdir -p "$OUTPUT_DIR"
 
 echo "Building TrailPath version ${VERSION} (build ${BUILD_NUMBER})"
 
-xcodebuild archive \
+if ! xcodebuild archive \
   -project TrailPath.xcodeproj \
   -scheme TrailPath \
   -configuration Release \
   -destination 'generic/platform=iOS' \
   -archivePath "$ARCHIVE_PATH" \
   CODE_SIGNING_ALLOWED=NO \
-  CODE_SIGNING_REQUIRED=NO
+  CODE_SIGNING_REQUIRED=NO > /tmp/xcodebuild.log 2>&1; then
+  grep -E "error:|BUILD FAILED" /tmp/xcodebuild.log | head -20 | while IFS= read -r line; do echo "::error::$line"; done
+  tail -50 /tmp/xcodebuild.log
+  exit 65
+fi
+tail -5 /tmp/xcodebuild.log
 
 APP_PATH="$(find "$ARCHIVE_PATH/Products/Applications" -maxdepth 1 -name '*.app' | head -1)"
 if [ -z "$APP_PATH" ]; then echo "No .app found in archive" >&2; exit 1; fi
