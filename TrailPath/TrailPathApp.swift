@@ -618,7 +618,7 @@ struct AdventureCharacterView: View {
         }
     }
     func assetName(frame: Int) -> String {
-        if name == "penguin" { return "AdventurePenguin\(abs(frame) % 8)" }
+        if name == "penguin" { return "AdventurePenguin\(abs(frame) % 4)" }
         return "AdventureWolf\(abs(frame) % 7)"
     }
 }
