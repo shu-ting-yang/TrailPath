@@ -707,6 +707,11 @@ struct AdventureProgress: Equatable {
     var elevationGain: Double = 0; var viewpoints: Int = 0
     var viewpointProgress: Double = 0; var restDays: Int = 0
     var campLevel: Int = 0
+    var camps: [AdventureCamp] = []
+}
+struct AdventureCamp: Equatable, Identifiable {
+    var km: Double; var level: Int
+    var id: String { "\(km)-\(level)" }
 }
 
 /// Partner contribution to Adventure: aggregate totals only.
@@ -768,7 +773,7 @@ enum Adventure {
         let mine = activities.filter { Days.day($0.start) >= start && Days.day($0.start) <= Days.day(today) }
         let kmDone = mine.filter { $0.sport.foot }
             .compactMap(\.km).filter { $0 > 0 && $0 < 300 }.reduce(0, +)
-        let imported = mine.filter { $0.sport == .strength }.count
+        let imported = mine.filter { $0.sport == .strength || $0.title.localizedCaseInsensitiveContains("strength") }.count
         var marked = 0
         for id in done where Days.date(id) >= start && Days.date(id) <= Days.day(today) {
             if Planner.session(Days.date(id), state, today: today).sport == .strength { marked += 1 }
@@ -779,9 +784,25 @@ enum Adventure {
         let nextCheckpointKm = route.checkpoints.first { $0.km > kmDone }?.km ?? route.distanceKm
         let revealed = min(nextCheckpointKm, kmDone + Double(strength) * fogPerStrengthKm)
         let elevation = mine.filter { $0.sport.foot }.compactMap(\.elevation).filter { $0 > 0 && $0 < 10000 }.reduce(0, +)
+        // Camps stay where built: walk events in date order; rest
+        // builds at current km, moving on leaves camp behind and the
+        // next rest starts a new camp from level 1.
         var rest = 0
-        for id in done where Days.date(id) >= start && Days.date(id) <= Days.day(today) {
-            if Planner.session(Days.date(id), state, today: today).sport == .rest { rest += 1 }
+        var camps: [AdventureCamp] = []
+        var kmSoFar = 0.0
+        let restDates = done.filter { Days.date($0) >= start && Days.date($0) <= Days.day(today) && Planner.session(Days.date($0), state, today: today).sport == .rest }.map { Days.date($0) }.sorted()
+        let footByDay = Dictionary(grouping: mine.filter { $0.sport.foot }, by: { Days.day($0.start) })
+        let allDays = Set(footByDay.keys).union(restDates).sorted()
+        for day in allDays {
+            if restDates.contains(day) {
+                rest += 1
+                if let last = camps.last, abs(last.km - kmSoFar) < 0.01 {
+                    camps[camps.count - 1].level = min(5, last.level + 1)
+                } else {
+                    camps.append(AdventureCamp(km: kmSoFar, level: 1))
+                }
+            }
+            kmSoFar += (footByDay[day] ?? []).compactMap(\.km).filter { $0 > 0 && $0 < 300 }.reduce(0, +)
         }
         return AdventureProgress(
             kmDone: kmDone,
@@ -794,7 +815,8 @@ enum Adventure {
             viewpoints: Int(elevation / elevationPerViewpoint),
             viewpointProgress: elevation.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint,
             restDays: rest,
-            campLevel: min(5, rest))
+            campLevel: camps.last?.level ?? 0,
+            camps: camps)
     }
 
 
@@ -818,7 +840,14 @@ enum Adventure {
         team.strengthSessions = max(0, mine.strengthSessions) + partner.strength
         team.elevationGain = max(0, mine.elevationGain) + partner.elevation
         team.restDays = max(0, mine.restDays) + partner.rest
-        team.campLevel = min(5, team.restDays)
+        if partner.rest > 0 {
+            if let last = team.camps.last, abs(last.km - team.kmDone) < 0.01 {
+                team.camps[team.camps.count - 1].level = min(5, last.level + partner.rest)
+            } else if team.camps.last.map({ abs($0.km - team.kmDone) >= 0.01 }) ?? true {
+                team.camps.append(AdventureCamp(km: team.kmDone, level: min(5, partner.rest)))
+            }
+        }
+        team.campLevel = team.camps.last?.level ?? 0
         team.viewpoints = Int(team.elevationGain / elevationPerViewpoint)
         team.viewpointProgress = team.elevationGain
             .truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint
