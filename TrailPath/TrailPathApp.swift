@@ -439,8 +439,9 @@ struct LogView: View {
 // MARK: - Adventure tab (removable, visual only)
 // Custom painted Coast to Coast prototype. Read-only: never changes
 // the plan, goals or calendar. Fog covers everything ahead; foot km
-// moves the characters, strength clears fog, elevation opens
-// viewpoints, checkpoints give postcard/stamp/spirit.
+// moves the characters, strength clears fog ahead, elevation only
+// widens the clear circle around the team's current position (never
+// spots elsewhere), checkpoints give postcard/stamp/spirit.
 extension AdventureCheckpoint {
     var coordinate: CLLocationCoordinate2D { .init(latitude: lat, longitude: lon) }
 }
@@ -548,12 +549,13 @@ struct AdventureView: View {
         c.partnerKm = min(route.distanceKm, max(0, c.partnerKm))
         if c != counter { saveCounter(c) }
     }
-    // A checkpoint is visible when the fog corridor reaches it or
-    // an elevation viewpoint spot is open on it; visible means
-    // tappable peek. Fully fogged checkpoints show no icon at all.
+    // A checkpoint is visible only when the strength-cleared fog
+    // corridor reaches it; visible means tappable peek. Elevation
+    // never reveals checkpoints elsewhere — it only widens the
+    // clear circle around the team. Fully fogged checkpoints show
+    // no icon at all.
     func isVisible(_ cp: AdventureCheckpoint) -> Bool {
         cp.km <= progress.revealedKm
-            || Adventure.isViewpointSpot(cp, route: route, progress: progress)
     }
     func symbol(_ cp: AdventureCheckpoint) -> String {
         if cp.km > 0 && cp.km <= progress.kmDone { return "photo" }
@@ -694,15 +696,15 @@ struct AdventureRewardsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                rewardCard(symbol: "binoculars", title: "Viewpoint",
-                           value: "\(progress.viewpoints) open",
+                rewardCard(symbol: "binoculars", title: "Visibility",
+                           value: "+\(Int(progress.visibilityRadius - Adventure.baseVisibilityRadius)) around you",
                            detail: "\(Int(progress.elevationGain)) m climbed")
                 rewardCard(symbol: "envelope.open", title: "Postcards",
                            value: "\(progress.unlockedCount) / \(max(0, route.checkpoints.count - 1))",
                            detail: "Stamp and spirit at each checkpoint")
             }
             ProgressView(value: progress.viewpointProgress).tint(.teal)
-            Text("Next viewpoint at \(Int(Double(progress.viewpoints + 1) * Adventure.elevationPerViewpoint)) m elevation. Elevation reveals a viewpoint spot ahead.")
+            Text("Next widening at \(Int(Double(progress.viewpoints + 1) * Adventure.elevationPerViewpoint)) m elevation. Elevation only widens the clear circle around you.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -740,18 +742,24 @@ struct AdventureCharacterView: View {
     }
     // Frames are pre-sliced isolated on an extended transparent
     // canvas; no inset crop (that cut characters and kept bleed).
-    static func croppedFrame(_ name: String) -> UIImage { AdventureAssets.image(name) ?? UIImage() }
+    // Moro frames come from AdventureMoroOpaqueAssets: the old
+    // white-background removal made her white fur transparent, so
+    // she is re-embedded with an opaque body (edge flood-fill only).
+    static func croppedFrame(_ name: String) -> UIImage {
+        AdventureMoroOpaqueAssets.image(name)
+            ?? AdventureAssets.image(name) ?? UIImage()
+    }
     func assetName(frame: Int) -> String {
         switch name {
         case "penguin": return "AdventurePenguin\(abs(frame) % 4)"
-        case "moro": return "AdventureMoro\(abs(frame) % 4)"
+        case "moro": return "AdventureMoroOpaque\(abs(frame) % 4)"
         case "san": return "AdventureSan\(abs(frame) % 8)"
         case "ashitaka": return "AdventureAshitaka\(abs(frame) % 8)"
         case "yakul": return "AdventureYakul\(abs(frame) % 4)"
         case "catbus": return "AdventureCatbus\(abs(frame) % 4)"
         case "noface": return "AdventureNoFace\(abs(frame) % 4)"
         case "jiji": return "AdventureJiji\(abs(frame) % 4)"
-        default: return "AdventureMoro\(abs(frame) % 4)"
+        default: return "AdventureMoroOpaque\(abs(frame) % 4)"
         }
     }
 }
@@ -856,12 +864,12 @@ struct AdventurePaintedMapView: View {
                     context.stroke(line, with: .color(.white.opacity(0.9)),
                                    style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [1, 7]))
                 }.allowsHitTesting(false)
-                fogLayer(rect: rect, revealedFraction: revealedFraction)
-                // Only revealed / viewpoint-spot checkpoints get an
-                // icon; fully fogged ones show nothing through fog.
+                fogLayer(rect: rect, revealedFraction: revealedFraction, team: team)
+                // Only corridor-revealed checkpoints get an icon;
+                // fully fogged ones show nothing through fog, and
+                // elevation opens no checkpoint spots elsewhere.
                 ForEach(route.checkpoints.filter {
                     $0.km <= progress.revealedKm
-                        || Adventure.isViewpointSpot($0, route: route, progress: progress)
                 }) { cp in
                     let f = route.distanceKm > 0 ? cp.km / route.distanceKm : 0
                     let p = point(fraction: f, rect: rect)
@@ -907,7 +915,7 @@ struct AdventurePaintedMapView: View {
         }
          .accessibilityLabel("Painted \(route.name) map, \(Int(progress.fraction * 100)) percent, fog ahead")
     }
-    func fogLayer(rect: CGRect, revealedFraction: Double) -> some View {
+    func fogLayer(rect: CGRect, revealedFraction: Double, team: CGPoint) -> some View {
         Canvas { context, _ in
             // Fill fog over the fitted map only, then punch holes
             // with destinationOut so overlapping holes never cancel.
@@ -922,17 +930,11 @@ struct AdventurePaintedMapView: View {
                 context.fill(Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2)),
                              with: .color(.black))
             }
-            // Elevation: one visible spot per viewpoint, at upcoming
-            // checkpoints only. Spot only, no corridor. Same set the
-            // checkpoint strip makes tappable.
-            for cp in Adventure.viewpointCheckpoints(route: route, progress: progress) {
-                let p = point(fraction: route.distanceKm > 0 ? cp.km / route.distanceKm : 0, rect: rect)
-                let r = 30.0
-                context.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
-                             with: .color(.black))
-            }
-            let start = point(fraction: 0, rect: rect)
-            context.fill(Path(ellipseIn: CGRect(x: start.x - 86, y: start.y - 86, width: 172, height: 172)),
+            // Elevation: ONLY a wider clear circle at the team's
+            // current position. No viewpoint spots elsewhere on the
+            // map, and no extra start circle once the team has moved.
+            let r = progress.visibilityRadius
+            context.fill(Path(ellipseIn: CGRect(x: team.x - r, y: team.y - r, width: r * 2, height: r * 2)),
                          with: .color(.black))
         }
         .compositingGroup()
@@ -974,7 +976,6 @@ struct AdventureMapView: View {
             }
             ForEach(route.checkpoints.filter {
                 $0.km <= progress.revealedKm
-                    || Adventure.isViewpointSpot($0, route: route, progress: progress)
             }) { cp in
                 Annotation(cp.name, coordinate: cp.coordinate) {
                     Button { onTapCheckpoint(cp) } label: {
@@ -1059,7 +1060,7 @@ struct AdventureSceneryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .padding(12)
             }
-            Text("Viewpoints open with elevation: 500 m each. Elevation reveals a viewpoint spot ahead.")
+            Text("Elevation widens the clear circle around you: 500 m per step. It never reveals spots elsewhere.")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding()
     }

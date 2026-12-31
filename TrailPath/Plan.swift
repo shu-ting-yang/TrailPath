@@ -706,6 +706,10 @@ struct AdventureProgress: Equatable {
     var unlockedCount: Int
     var elevationGain: Double = 0; var viewpoints: Int = 0
     var viewpointProgress: Double = 0
+    /// Clear-circle radius (map points at zoom 1) around the team's
+    /// CURRENT position only. Elevation widens this and nothing else:
+    /// it never opens spots elsewhere on the map.
+    var visibilityRadius: Double = Adventure.baseVisibilityRadius
 }
 
 /// Partner contribution to Adventure: aggregate totals only.
@@ -811,6 +815,18 @@ enum Adventure {
     static let teamIcons = ["moro", "san", "ashitaka", "yakul", "catbus", "noface", "jiji", "penguin"]
     static let defaultIcon = "moro"
     static let elevationPerViewpoint = 500.0
+    // Elevation visibility: base clear radius around the team, plus
+    // one step per 500 m climbed, capped so the whole map never
+    // clears from one spot. Applied at the current position only.
+    static let baseVisibilityRadius = 48.0
+    static let visibilityPerViewpoint = 14.0
+    static let maxVisibilityRadius = 132.0
+    static func visibilityRadius(elevation: Double) -> Double {
+        let gain = max(0, elevation.isFinite ? elevation : 0)
+        let steps = Int(gain / elevationPerViewpoint)
+        return min(maxVisibilityRadius,
+                   baseVisibilityRadius + Double(steps) * visibilityPerViewpoint)
+    }
     // Sanity caps per single activity, inclusive at the edge.
     static let maxActivityKm = 300.0
     static let maxActivityElevation = 10000.0
@@ -903,7 +919,8 @@ enum Adventure {
             unlockedCount: unlockedCount(route: route, km: done),
             elevationGain: gain,
             viewpoints: Int(gain / elevationPerViewpoint),
-            viewpointProgress: gain.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint)
+            viewpointProgress: gain.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint,
+            visibilityRadius: visibilityRadius(elevation: gain))
     }
 
     /// Rule 1: foot km since `since` (known km only — missing distance
@@ -946,22 +963,6 @@ enum Adventure {
                                strength: min(200, t.strength),
                                elevation: min(50000, t.elevation),
                                character: t.character)
-    }
-
-    /// Checkpoints whose viewpoint spot is open in the fog: the
-    /// first `viewpoints` checkpoints beyond the revealed corridor.
-    /// These are visible AND tappable (peek), unlike fully fogged
-    /// checkpoints, which show no icon through the fog at all.
-    static func viewpointCheckpoints(route: AdventureRoute,
-                                     progress: AdventureProgress) -> [AdventureCheckpoint] {
-        Array(route.checkpoints
-            .filter { $0.km > max(progress.kmDone, progress.revealedKm) }
-            .prefix(max(0, progress.viewpoints)))
-    }
-    static func isViewpointSpot(_ cp: AdventureCheckpoint, route: AdventureRoute,
-                                progress: AdventureProgress) -> Bool {
-        viewpointCheckpoints(route: route, progress: progress)
-            .contains { $0.name == cp.name }
     }
 
     /// One team progress: my progress plus the partner's aggregate
