@@ -739,8 +739,14 @@ struct AdventurePartnerTotals: Codable, Equatable {
 }
 
 /// Persisted counters for ONE route. Each map owns its walking km,
-/// strength sessions, elevation and partner totals; switching maps
-/// never carries numbers across. Seen IDs stop double counting.
+/// strength sessions, elevation and partner totals (including the
+/// partner character); switching maps never carries numbers across.
+/// Own totals are RECOMPUTED from activities/done marks inside a
+/// fixed window (windowStart / doneFromDay) on top of a frozen base,
+/// so edits, deletions, duplicates and same-count Health replacements
+/// are always reflected and storage stays bounded — no seen-ID lists.
+/// The base only carries totals accumulated by the old incremental
+/// counter before migration; new activity is never frozen into it.
 struct AdventureRouteCounter: Codable, Equatable {
     var km: Double = 0
     var strength: Int = 0
@@ -748,9 +754,53 @@ struct AdventureRouteCounter: Codable, Equatable {
     var partnerKm: Double = 0
     var partnerStrength: Int = 0
     var partnerElevation: Double = 0
-    var seenActivities: [String] = []
-    var seenStrengthDays: [String] = []
+    var partnerCharacter: String = "penguin"
+    var baseKm: Double = 0
+    var baseStrength: Int = 0
+    var baseElevation: Double = 0
+    /// Epoch seconds; only activities starting at/after this count.
+    var windowStart: Double = 0
+    /// yyyy-MM-dd; only done marks on/after this day count.
+    var doneFromDay: String = ""
+    /// True once the recompute window above has been set.
+    var versioned: Bool = false
     var started: Bool = false
+    enum CodingKeys: String, CodingKey {
+        case km, strength, elevation, partnerKm, partnerStrength
+        case partnerElevation, partnerCharacter, baseKm, baseStrength
+        case baseElevation, windowStart, doneFromDay, versioned, started
+    }
+}
+extension AdventureRouteCounter {
+    // Tolerant decoding: legacy counters (with seenActivities /
+    // seenStrengthDays keys, now ignored) and partial payloads decode
+    // with defaults instead of wiping every route's progress.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        km = try c.decodeIfPresent(Double.self, forKey: .km) ?? 0
+        strength = try c.decodeIfPresent(Int.self, forKey: .strength) ?? 0
+        elevation = try c.decodeIfPresent(Double.self, forKey: .elevation) ?? 0
+        partnerKm = try c.decodeIfPresent(Double.self, forKey: .partnerKm) ?? 0
+        partnerStrength = try c.decodeIfPresent(Int.self, forKey: .partnerStrength) ?? 0
+        partnerElevation = try c.decodeIfPresent(Double.self, forKey: .partnerElevation) ?? 0
+        partnerCharacter = Adventure.validCharacter(
+            try c.decodeIfPresent(String.self, forKey: .partnerCharacter) ?? "penguin",
+            fallback: "penguin")
+        baseKm = try c.decodeIfPresent(Double.self, forKey: .baseKm) ?? 0
+        baseStrength = try c.decodeIfPresent(Int.self, forKey: .baseStrength) ?? 0
+        baseElevation = try c.decodeIfPresent(Double.self, forKey: .baseElevation) ?? 0
+        windowStart = try c.decodeIfPresent(Double.self, forKey: .windowStart) ?? 0
+        doneFromDay = try c.decodeIfPresent(String.self, forKey: .doneFromDay) ?? ""
+        versioned = try c.decodeIfPresent(Bool.self, forKey: .versioned) ?? false
+        started = try c.decodeIfPresent(Bool.self, forKey: .started) ?? false
+    }
+}
+
+/// Own-activity totals inside one route window, before partner sums.
+struct AdventureTotals: Equatable {
+    var km: Double = 0
+    var strength: Int = 0
+    var elevation: Double = 0
 }
 
 enum Adventure {
@@ -761,95 +811,170 @@ enum Adventure {
     static let teamIcons = ["moro", "san", "ashitaka", "yakul", "catbus", "noface", "jiji", "penguin"]
     static let defaultIcon = "moro"
     static let elevationPerViewpoint = 500.0
+    // Sanity caps per single activity, inclusive at the edge.
+    static let maxActivityKm = 300.0
+    static let maxActivityElevation = 10000.0
+
+    /// Strength rule, explicit: a strength workout counts; a
+    /// cross-training workout counts only when its title says it was
+    /// gym/weights work (swim/boxing cross-training does not); a foot
+    /// activity titled "gym" is foot km only, never strength as well.
+    static func isStrength(_ a: Activity) -> Bool {
+        if a.sport == .strength { return true }
+        guard a.sport == .cross else { return false }
+        return ["strength", "weight", "resistance", "gym"]
+            .contains { a.title.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// Duplicate imports of the same workout (different Health IDs
+    /// from two sources) must count once: same start minute, same
+    /// duration and same kind collapse, keeping the largest km /
+    /// elevation seen. Same-ID repeats keep the richest record.
+    static func deduped(_ activities: [Activity]) -> [Activity] {
+        var byID: [String: Activity] = [:]
+        for a in activities.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }) {
+            if let e = byID[a.id], e.dataScore >= a.dataScore { continue }
+            byID[a.id] = a
+        }
+        var groups: [String: Activity] = [:]
+        for a in byID.values.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }) {
+            let kind = a.sport.foot ? "foot" : (isStrength(a) ? "strength" : "other")
+            guard kind != "other" else { continue }
+            let minute = Int((a.start.timeIntervalSince1970 / 60).rounded())
+            let key = "\(kind)|\(minute)|\(a.minutes)"
+            if var e = groups[key] {
+                e.km = [e.km, a.km].compactMap { $0 }.max()
+                e.elevation = [e.elevation, a.elevation].compactMap { $0 }.max()
+                groups[key] = e
+            } else {
+                groups[key] = a
+            }
+        }
+        return Array(groups.values)
+    }
+
+    /// Totals from source data inside one route window. Recomputed on
+    /// every sync, so edited/deleted activities subtract again,
+    /// historical imports before the window and future activities
+    /// at/after `until` never count, and duplicates count once.
+    /// Strength counts at most once per day (imported, or a manually
+    /// marked-done strength plan day).
+    static func totals(activities: [Activity], done: Set<String>,
+                       state: PlanState, windowStart: Date,
+                       doneFromDay: Date, until: Date,
+                       today: Date) -> AdventureTotals {
+        let mine = deduped(activities.filter {
+            $0.start >= windowStart && $0.start < until
+        })
+        var t = AdventureTotals()
+        t.km = mine.filter { $0.sport.foot }
+            .compactMap(\.km).filter { $0 > 0 && $0 <= maxActivityKm }.reduce(0, +)
+        t.elevation = mine.filter { $0.sport.foot }
+            .compactMap(\.elevation).filter { $0 > 0 && $0 <= maxActivityElevation }.reduce(0, +)
+        var strengthDays = Set(mine.filter { isStrength($0) }.map { Days.day($0.start) })
+        for id in done where Days.date(id) >= Days.day(doneFromDay)
+            && Days.date(id) <= Days.day(today) {
+            if Planner.session(Days.date(id), state, today: today).sport == .strength {
+                strengthDays.insert(Days.date(id))
+            }
+        }
+        t.strength = strengthDays.count
+        return t
+    }
+
+    /// The km-0 start checkpoint is where the team stands, not a
+    /// collected postcard: only checkpoints actually reached count.
+    static func unlockedCount(route: AdventureRoute, km: Double) -> Int {
+        route.checkpoints.filter { $0.km > 0 && $0.km <= km }.count
+    }
+
+    static func makeProgress(route: AdventureRoute, km: Double,
+                             strength: Int, elevation: Double) -> AdventureProgress {
+        let done = min(route.distanceKm, max(0, km.isFinite ? km : 0))
+        let sessions = max(0, strength)
+        let gain = max(0, elevation.isFinite ? elevation : 0)
+        let next = route.checkpoints.first { $0.km > done }?.km ?? route.distanceKm
+        return AdventureProgress(
+            kmDone: done,
+            fraction: route.distanceKm > 0 ? min(1, done / route.distanceKm) : 0,
+            finished: done >= route.distanceKm,
+            strengthSessions: sessions,
+            revealedKm: min(next, done + Double(sessions) * fogPerStrengthKm),
+            unlockedCount: unlockedCount(route: route, km: done),
+            elevationGain: gain,
+            viewpoints: Int(gain / elevationPerViewpoint),
+            viewpointProgress: gain.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint)
+    }
 
     /// Rule 1: foot km since `since` (known km only — missing distance
-    /// is never invented) moves the wolf; passing a checkpoint
-    /// unlocks it. Rule 2: each completed strength session (imported,
-    /// or manually marked done on a strength plan day) clears
+    /// is never invented) moves the team; passing a checkpoint
+    /// unlocks it. Rule 2: each completed strength session clears
     /// `fogPerStrengthKm` more fog ahead — but never beyond the next
-    /// checkpoint ahead of the wolf, so extra sessions simply bank
+    /// checkpoint ahead of the team, so extra sessions simply bank
     /// for later checkpoints. Nothing else counts, nothing is lost.
-    /// Progress is plain aggregate numbers (total km, strength count,
-    /// route id): one team total, no per-person split, so a second
-    /// phone's totals could later be summed in without reshaping.
     static func progress(route: AdventureRoute, activities: [Activity],
                          done: Set<String>, state: PlanState,
                          since: Date, today: Date) -> AdventureProgress {
-        let start = Days.day(since)
-        let mine = activities.filter { Days.day($0.start) >= start && Days.day($0.start) <= Days.day(today) }
-        let kmDone = mine.filter { $0.sport.foot }
-            .compactMap(\.km).filter { $0 > 0 && $0 < 300 }.reduce(0, +)
-        var strengthDays = Set(mine.filter { a in
-            a.sport == .strength || ["strength","weight","resistance","gym"].contains { a.title.localizedCaseInsensitiveContains($0) }
-        }.map { Days.day($0.start) })
-        for id in done where Days.date(id) >= start && Days.date(id) <= Days.day(today) {
-            if Planner.session(Days.date(id), state, today: today).sport == .strength { strengthDays.insert(Days.date(id)) }
-        }
-        let strength = strengthDays.count
-        let nextCheckpointKm = route.checkpoints.first { $0.km > kmDone }?.km ?? route.distanceKm
-        let revealed = min(nextCheckpointKm, kmDone + Double(strength) * fogPerStrengthKm)
-        let elevation = mine.filter { $0.sport.foot }.compactMap(\.elevation).filter { $0 > 0 && $0 < 10000 }.reduce(0, +)
-        return AdventureProgress(
-            kmDone: kmDone,
-            fraction: route.distanceKm > 0 ? min(1, kmDone / route.distanceKm) : 0,
-            finished: kmDone >= route.distanceKm,
-            strengthSessions: strength,
-            revealedKm: revealed,
-            unlockedCount: route.checkpoints.filter { $0.km <= kmDone }.count,
-            elevationGain: elevation,
-            viewpoints: Int(elevation / elevationPerViewpoint),
-            viewpointProgress: elevation.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint)
+        let t = totals(activities: activities, done: done, state: state,
+                       windowStart: Days.day(since), doneFromDay: Days.day(since),
+                       until: Days.add(today, 1), today: today)
+        return makeProgress(route: route, km: t.km,
+                            strength: t.strength, elevation: t.elevation)
     }
 
+    /// Team progress from a route counter: own totals plus partner
+    /// aggregate totals, capped at the route.
+    static func progress(route: AdventureRoute, counter: AdventureRouteCounter) -> AdventureProgress {
+        makeProgress(route: route, km: counter.km + counter.partnerKm,
+                     strength: counter.strength + counter.partnerStrength,
+                     elevation: counter.elevation + counter.partnerElevation)
+    }
 
     /// Approved characters only; legacy saved values migrate
     /// ("wolf" from the first prototype is Moro).
-    static func progress(route: AdventureRoute, counter: AdventureRouteCounter) -> AdventureProgress {
-        let km = min(route.distanceKm, max(0, counter.km + counter.partnerKm))
-        let strength = max(0, counter.strength + counter.partnerStrength)
-        let elevation = max(0, counter.elevation + counter.partnerElevation)
-        let next = route.checkpoints.first { $0.km > km }?.km ?? route.distanceKm
-        return AdventureProgress(
-            kmDone: km,
-            fraction: route.distanceKm > 0 ? min(1, km / route.distanceKm) : 0,
-            finished: km >= route.distanceKm,
-            strengthSessions: strength,
-            revealedKm: min(next, km + Double(strength) * fogPerStrengthKm),
-            unlockedCount: route.checkpoints.filter { $0.km <= km }.count,
-            elevationGain: elevation,
-            viewpoints: Int(elevation / elevationPerViewpoint),
-            viewpointProgress: elevation.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint)
-    }
-
     static func validCharacter(_ name: String, fallback: String = defaultIcon) -> String {
         if teamIcons.contains(name) { return name }
         if name == "wolf" { return "moro" }
         return teamIcons.contains(fallback) ? fallback : defaultIcon
     }
 
-    /// One team progress: my progress plus the partner's aggregate
-    /// totals, summed with the same rules (km capped at the route,
-    /// strength fog capped at the next checkpoint, elevation opens
-    /// viewpoints, elevation opens viewpoints). The result carries team sums
-    /// only — no split, health, GPS or dates.
-    static func teamProgress(route: AdventureRoute, mine: AdventureProgress,
-                             partner: AdventurePartnerTotals) -> AdventureProgress {
-        var team = mine
-        team.kmDone = min(route.distanceKm, max(0, mine.kmDone) + partner.km)
-        team.strengthSessions = max(0, mine.strengthSessions) + partner.strength
-        team.elevationGain = max(0, mine.elevationGain) + partner.elevation
-        team.viewpoints = Int(team.elevationGain / elevationPerViewpoint)
-        team.viewpointProgress = team.elevationGain
-            .truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint
-        let next = route.checkpoints.first { $0.km > team.kmDone }?.km ?? route.distanceKm
-        team.revealedKm = min(next, team.kmDone + Double(team.strengthSessions) * fogPerStrengthKm)
-        team.fraction = route.distanceKm > 0 ? min(1, team.kmDone / route.distanceKm) : 0
-        team.finished = team.kmDone >= route.distanceKm
-        team.unlockedCount = route.checkpoints.filter { $0.km <= team.kmDone }.count
-        return team
+    /// Partner totals clamped to this route, so the test-partner
+    /// stepper can never store more km than the route has.
+    static func clampedPartner(_ t: AdventurePartnerTotals,
+                               route: AdventureRoute) -> AdventurePartnerTotals {
+        AdventurePartnerTotals(km: min(route.distanceKm, t.km),
+                               strength: min(200, t.strength),
+                               elevation: min(50000, t.elevation),
+                               character: t.character)
     }
 
-    /// Wolf position at `km` along the route, interpolated between
+    /// Checkpoints whose viewpoint spot is open in the fog: the
+    /// first `viewpoints` checkpoints beyond the revealed corridor.
+    /// These are visible AND tappable (peek), unlike fully fogged
+    /// checkpoints, which show no icon through the fog at all.
+    static func viewpointCheckpoints(route: AdventureRoute,
+                                     progress: AdventureProgress) -> [AdventureCheckpoint] {
+        Array(route.checkpoints
+            .filter { $0.km > max(progress.kmDone, progress.revealedKm) }
+            .prefix(max(0, progress.viewpoints)))
+    }
+    static func isViewpointSpot(_ cp: AdventureCheckpoint, route: AdventureRoute,
+                                progress: AdventureProgress) -> Bool {
+        viewpointCheckpoints(route: route, progress: progress)
+            .contains { $0.name == cp.name }
+    }
+
+    /// One team progress: my progress plus the partner's aggregate
+    /// totals, summed with the same rules. The result carries team
+    /// sums only — no split, health, GPS or dates.
+    static func teamProgress(route: AdventureRoute, mine: AdventureProgress,
+                             partner: AdventurePartnerTotals) -> AdventureProgress {
+        makeProgress(route: route, km: mine.kmDone + partner.km,
+                     strength: mine.strengthSessions + partner.strength,
+                     elevation: mine.elevationGain + partner.elevation)
+    }
+
+    /// Team position at `km` along the route, interpolated between
     /// checkpoints and clamped to the route ends.
     static func position(route: AdventureRoute, km: Double) -> AdventurePoint {
         let pts = route.checkpoints

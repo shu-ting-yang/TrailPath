@@ -125,7 +125,7 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(p.kmDone, 10)
         XCTAssertEqual(p.strengthSessions, 1)
         XCTAssertEqual(p.revealedKm, 24) // capped at next checkpoint
-        XCTAssertEqual(p.unlockedCount, 1)
+        XCTAssertEqual(p.unlockedCount, 0) // start checkpoint is not collected
         let clamped = Adventure.position(route: route, km: 9999)
         XCTAssertEqual(clamped.lon, -0.53, accuracy: 0.001)
     }
@@ -155,7 +155,7 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(Adventure.progress(route: route, counter: AdventureRouteCounter()).kmDone, 0)
         XCTAssertEqual(team.revealedKm, 62) // fog capped at next checkpoint
         XCTAssertEqual(team.viewpoints, 2)
-        XCTAssertEqual(team.unlockedCount, 2)
+        XCTAssertEqual(team.unlockedCount, 1)
         let capped = Adventure.teamProgress(
             route: route, mine: mine,
             partner: AdventurePartnerTotals(km: 9999, strength: 99,
@@ -163,9 +163,58 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(capped.kmDone, route.distanceKm)
         XCTAssertTrue(capped.finished)
         let clamped = AdventurePartnerTotals(km: -1, strength: -1,
-                                             elevation: -1, rest: -1,
+                                             elevation: -1,
                                              character: "shishigami")
         XCTAssertEqual(clamped.km, 0)
         XCTAssertEqual(clamped.character, "penguin")
+    }
+
+    func testAdventureAuditFixes() throws {
+        let route = AdventureRoute.named("coast-to-coast")
+        let windowStart = Days.time(Days.date("2027-01-01"), hour: 12)
+        func totals(_ acts: [Activity]) -> AdventureTotals {
+            Adventure.totals(activities: acts, done: [], state: PlanState(),
+                             windowStart: windowStart,
+                             doneFromDay: Days.date("2027-01-01"),
+                             until: Days.date("2027-01-10"),
+                             today: Days.date("2027-01-10"))
+        }
+        let run = Activity(id: "a", start: Days.time(Days.date("2027-01-05"), hour: 18),
+                           minutes: 60, km: 10, elevation: 600, hr: nil,
+                           sport: .run, title: "Run", source: "watch")
+        var dup = run; dup.id = "b"; dup.source = "phone"; dup.elevation = 590
+        XCTAssertEqual(totals([run, dup]).km, 10) // duplicate IDs count once
+        XCTAssertEqual(totals([run, dup]).elevation, 600)
+        var edited = run; edited.km = 4
+        XCTAssertEqual(totals([edited]).km, 4) // edits subtract on recompute
+        XCTAssertEqual(totals([]).km, 0) // deletions subtract
+        var historical = run; historical.id = "h"
+        historical.start = Days.date("2026-12-20"); historical.km = 50
+        var future = run; future.id = "f"
+        future.start = Days.date("2027-02-01"); future.km = 50
+        XCTAssertEqual(totals([historical, future, run]).km, 10)
+        var footGym = run; footGym.id = "g"; footGym.title = "Gym run"; footGym.km = 5
+        XCTAssertEqual(totals([footGym]).strength, 0)
+        XCTAssertEqual(totals([footGym]).km, 5)
+        var crossGym = run; crossGym.id = "c"; crossGym.sport = .cross
+        crossGym.title = "Gym weights"; crossGym.km = nil
+        XCTAssertEqual(totals([crossGym]).strength, 1)
+        var edge = run; edge.id = "e"; edge.km = 300; edge.elevation = 10000
+        XCTAssertEqual(totals([edge]).km, 300)
+        XCTAssertEqual(totals([edge]).elevation, 10000)
+        XCTAssertEqual(Adventure.progress(route: route,
+                                          counter: AdventureRouteCounter()).unlockedCount, 0)
+        var counter = AdventureRouteCounter(); counter.elevation = 1000
+        let progress = Adventure.progress(route: route, counter: counter)
+        XCTAssertEqual(Adventure.viewpointCheckpoints(route: route, progress: progress)
+            .map(\.name), ["Ennerdale Bridge", "Grasmere"])
+        let legacy = try JSONDecoder().decode(
+            AdventureRouteCounter.self,
+            from: Data(#"{"km":42,"seenActivities":["a"],"started":true}"#.utf8))
+        XCTAssertEqual(legacy.km, 42)
+        let encoded = String(decoding: try JSONEncoder().encode(legacy), as: UTF8.self)
+        XCTAssertFalse(encoded.contains("seenActivities"))
+        XCTAssertEqual(Adventure.clampedPartner(
+            AdventurePartnerTotals(km: 2000), route: route).km, route.distanceKm)
     }
 }
