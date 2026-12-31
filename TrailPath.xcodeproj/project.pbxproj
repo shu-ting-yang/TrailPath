@@ -195,6 +195,7 @@
 				A00000000000000000000031 /* Plan.swift in Sources */,
 				A00000000000000000000032 /* Integrations.swift in Sources */,
 				A00000000000000000000033 /* TrailPathApp.swift in Sources */,
+				A00000000000000000000034 /* AdventureAssets.swift in Sources */,
 				A00000000000000000000035 /* AdventureMoroOpaque.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
