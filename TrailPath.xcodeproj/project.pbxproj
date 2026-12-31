@@ -12,6 +12,7 @@
 		A00000000000000000000032 /* Integrations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000022 /* Integrations.swift */; };
 		A00000000000000000000033 /* TrailPathApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000023 /* TrailPathApp.swift */; };
 		A00000000000000000000034 /* AdventureAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000026 /* AdventureAssets.swift */; };
+		A00000000000000000000035 /* AdventureMoroOpaque.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000027 /* AdventureMoroOpaque.swift */; };
 		B00000000000000000000031 /* Plan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000021 /* Plan.swift */; };
 		B00000000000000000000032 /* PlannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000021 /* PlannerTests.swift */; };
 /* End PBXBuildFile section */
@@ -23,6 +24,7 @@
 		A00000000000000000000022 /* Integrations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Integrations.swift; sourceTree = "<group>"; };
 		A00000000000000000000023 /* TrailPathApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailPathApp.swift; sourceTree = "<group>"; };
 		A00000000000000000000026 /* AdventureAssets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdventureAssets.swift; sourceTree = "<group>"; };
+		A00000000000000000000027 /* AdventureMoroOpaque.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdventureMoroOpaque.swift; sourceTree = "<group>"; };
 		A00000000000000000000024 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A00000000000000000000025 /* TrailPath.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TrailPath.entitlements; sourceTree = "<group>"; };
 		B00000000000000000000009 /* TrailPathTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TrailPathTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -72,6 +74,7 @@
 				A00000000000000000000022 /* Integrations.swift */,
 				A00000000000000000000023 /* TrailPathApp.swift */,
 				A00000000000000000000026 /* AdventureAssets.swift */,
+				A00000000000000000000027 /* AdventureMoroOpaque.swift */,
 				A00000000000000000000024 /* Info.plist */,
 				A00000000000000000000025 /* TrailPath.entitlements */,
 				49431BC530DB3B9B00D29B4B /* TrailPathAssets.xcassets */,
@@ -193,6 +196,7 @@
 				A00000000000000000000032 /* Integrations.swift in Sources */,
 				A00000000000000000000033 /* TrailPathApp.swift in Sources */,
 				A00000000000000000000034 /* AdventureAssets.swift in Sources */,
+				A00000000000000000000035 /* AdventureMoroOpaque.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

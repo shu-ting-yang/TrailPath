@@ -152,6 +152,7 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(team.strengthSessions, 2)
         var counter = AdventureRouteCounter(); counter.km = 10; counter.elevation = 1000
         XCTAssertEqual(Adventure.progress(route: route, counter: counter).viewpoints, 2)
+        XCTAssertEqual(Adventure.progress(route: route, counter: counter).visibilityRadius, 76)
         XCTAssertEqual(Adventure.progress(route: route, counter: AdventureRouteCounter()).kmDone, 0)
         XCTAssertEqual(team.revealedKm, 62) // fog capped at next checkpoint
         XCTAssertEqual(team.viewpoints, 2)
@@ -206,8 +207,15 @@ final class PlannerTests: XCTestCase {
                                           counter: AdventureRouteCounter()).unlockedCount, 0)
         var counter = AdventureRouteCounter(); counter.elevation = 1000
         let progress = Adventure.progress(route: route, counter: counter)
-        XCTAssertEqual(Adventure.viewpointCheckpoints(route: route, progress: progress)
-            .map(\.name), ["Ennerdale Bridge", "Grasmere"])
+        // Elevation only widens the radius at the current position:
+        // no corridor, no checkpoint spots elsewhere, no postcard.
+        XCTAssertEqual(progress.visibilityRadius, 76)
+        XCTAssertEqual(progress.revealedKm, 0)
+        XCTAssertEqual(progress.unlockedCount, 0)
+        XCTAssertEqual(Adventure.visibilityRadius(elevation: 0),
+                       Adventure.baseVisibilityRadius)
+        XCTAssertEqual(Adventure.visibilityRadius(elevation: 100000),
+                       Adventure.maxVisibilityRadius)
         let legacy = try JSONDecoder().decode(
             AdventureRouteCounter.self,
             from: Data(#"{"km":42,"seenActivities":["a"],"started":true}"#.utf8))
