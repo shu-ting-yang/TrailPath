@@ -738,30 +738,20 @@ struct AdventureCharacterView: View {
             }
         }
     }
-    // Crop 5% inset from every frame so a sliver of the neighbouring
-    // sprite in the sheet can never bleed into view. Character pixels
-    // inside the frame are unchanged; canvas stays consistent.
-    static func croppedFrame(_ name: String) -> UIImage {
-        guard let img = AdventureAssets.image(name) else { return UIImage() }
-        guard let cg = img.cgImage else { return img }
-        let insetX = CGFloat(cg.width) * 0.05, insetY = CGFloat(cg.height) * 0.03
-        let rect = CGRect(x: insetX, y: insetY,
-                          width: CGFloat(cg.width) - insetX * 2,
-                          height: CGFloat(cg.height) - insetY * 2)
-        guard let cropped = cg.cropping(to: rect) else { return img }
-        return UIImage(cgImage: cropped, scale: img.scale, orientation: img.imageOrientation)
-    }
+    // Frames are pre-sliced isolated on an extended transparent
+    // canvas; no inset crop (that cut characters and kept bleed).
+    static func croppedFrame(_ name: String) -> UIImage { AdventureAssets.image(name) ?? UIImage() }
     func assetName(frame: Int) -> String {
         switch name {
         case "penguin": return "AdventurePenguin\(abs(frame) % 4)"
-        case "moro": return "AdventureMoro\(abs(frame) % 8)"
+        case "moro": return "AdventureMoro\(abs(frame) % 4)"
         case "san": return "AdventureSan\(abs(frame) % 8)"
         case "ashitaka": return "AdventureAshitaka\(abs(frame) % 8)"
-        case "yakul": return "AdventureYakul\(abs(frame) % 8)"
+        case "yakul": return "AdventureYakul\(abs(frame) % 4)"
         case "catbus": return "AdventureCatbus\(abs(frame) % 4)"
         case "noface": return "AdventureNoFace\(abs(frame) % 4)"
         case "jiji": return "AdventureJiji\(abs(frame) % 4)"
-        default: return "AdventureMoro\(abs(frame) % 8)"
+        default: return "AdventureMoro\(abs(frame) % 4)"
         }
     }
 }
@@ -774,6 +764,8 @@ struct AdventurePaintedMapView: View {
     @State private var lastZoom: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var lastPan: CGSize = .zero
+    @State private var rotation: Angle = .zero
+    @State private var lastRotation: Angle = .zero
     var mapAsset: String {
         switch route.id {
         case "larapinta": return "AdventureLarapintaMap"
@@ -837,8 +829,9 @@ struct AdventurePaintedMapView: View {
             // cropped portrait maps (John Muir, Kungsleden) while
             // points used frame coordinates, misaligning checkpoints.
             let imgSize = AdventureAssets.image(mapAsset)?.size ?? size
-            let scale = min(size.width / max(imgSize.width, 1),
-                            size.height / max(imgSize.height, 1))
+            let pad: CGFloat = 28
+            let scale = min((size.width - pad * 2) / max(imgSize.width, 1),
+                            (size.height - pad * 2) / max(imgSize.height, 1))
             let fitted = CGSize(width: imgSize.width * scale,
                                 height: imgSize.height * scale)
             let rect = CGRect(x: (size.width - fitted.width) / 2,
@@ -848,14 +841,16 @@ struct AdventurePaintedMapView: View {
             let revealedFraction = route.distanceKm > 0 ? min(max(progress.revealedKm, progress.kmDone) / route.distanceKm, 1) : 0
             let team = point(fraction: doneFraction, rect: rect)
             ZStack {
-                Color(red: 0.93, green: 0.95, blue: 0.94)
+                AdventureAssetImage(name: mapAsset).scaledToFill()
+                    .frame(width: size.width * 1.6, height: size.height * 1.6)
+                    .blur(radius: 18).opacity(0.85).clipped()
                 AdventureAssetImage(name: mapAsset).scaledToFit()
                     .frame(width: rect.width, height: rect.height)
                     .position(x: rect.midX, y: rect.midY)
                 Canvas { context, _ in
                     var line = Path()
                     for step in 0...120 {
-                        let p = point(fraction: Double(step) / 120, rect: rect)
+                        let p = point(fraction: revealedFraction * Double(step) / 120, rect: rect)
                         if step == 0 { line.move(to: p) } else { line.addLine(to: p) }
                     }
                     context.stroke(line, with: .color(.white.opacity(0.9)),
@@ -881,25 +876,34 @@ struct AdventurePaintedMapView: View {
                 }
                 .shadow(color: .black.opacity(0.25), radius: 4, y: 3)
                 .scaleEffect(1 / zoom)
+                .rotationEffect(-rotation)
                 .position(x: team.x, y: team.y - 28 / zoom)
             }
             .scaleEffect(zoom)
+            .rotationEffect(rotation)
             .offset(pan)
-            // Pinch always zooms. One-finger pan exists only while
-            // zoomed in; at zoom 1 the drag is disabled entirely so
-            // the page ScrollView keeps vertical scrolling.
-            .highPriorityGesture(MagnificationGesture()
-                .onChanged { v in zoom = min(4, max(1, lastZoom * v)) }
-                .onEnded { _ in lastZoom = zoom; if zoom == 1 { pan = .zero; lastPan = .zero } })
-            .highPriorityGesture(DragGesture(minimumDistance: 2)
-                .onChanged { v in
-                    let maxX = size.width * (zoom - 1) / 2, maxY = size.height * (zoom - 1) / 2
-                    pan = CGSize(width: min(maxX, max(-maxX, lastPan.width + v.translation.width)),
-                                 height: min(maxY, max(-maxY, lastPan.height + v.translation.height)))
-                }
-                .onEnded { _ in lastPan = pan },
-                including: zoom > 1 ? .all : .none)
-            .onChange(of: route.id) { _, _ in zoom = 1; lastZoom = 1; pan = .zero; lastPan = .zero }
+            // Apple-Maps-like: one/two-finger pan always, pinch zoom,
+            // two-finger rotate, all simultaneous. Map owns touches
+            // inside its frame; page scrolls from outside the map.
+            .gesture(SimultaneousGesture(
+                SimultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { v in zoom = min(4, max(0.8, lastZoom * v)) }
+                        .onEnded { _ in lastZoom = zoom },
+                    RotationGesture()
+                        .onChanged { v in rotation = lastRotation + v }
+                        .onEnded { _ in lastRotation = rotation }),
+                DragGesture(minimumDistance: 1)
+                    .onChanged { v in
+                        let maxX = size.width * 0.75, maxY = size.height * 0.75
+                        pan = CGSize(width: min(maxX, max(-maxX, lastPan.width + v.translation.width)),
+                                     height: min(maxY, max(-maxY, lastPan.height + v.translation.height)))
+                    }
+                    .onEnded { _ in lastPan = pan }))
+            .onTapGesture(count: 2) {
+                withAnimation { zoom = 1; lastZoom = 1; pan = .zero; lastPan = .zero; rotation = .zero; lastRotation = .zero }
+            }
+            .onChange(of: route.id) { _, _ in zoom = 1; lastZoom = 1; pan = .zero; lastPan = .zero; rotation = .zero; lastRotation = .zero }
         }
          .accessibilityLabel("Painted \(route.name) map, \(Int(progress.fraction * 100)) percent, fog ahead")
     }
@@ -914,7 +918,7 @@ struct AdventurePaintedMapView: View {
             for step in 0...steps {
                 let f = revealedFraction * Double(step) / Double(steps)
                 let p = point(fraction: f, rect: rect)
-                let radius = 62.0
+                let radius = 48.0
                 context.fill(Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2)),
                              with: .color(.black))
             }
@@ -923,7 +927,7 @@ struct AdventurePaintedMapView: View {
             // checkpoint strip makes tappable.
             for cp in Adventure.viewpointCheckpoints(route: route, progress: progress) {
                 let p = point(fraction: route.distanceKm > 0 ? cp.km / route.distanceKm : 0, rect: rect)
-                let r = 74.0
+                let r = 30.0
                 context.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
                              with: .color(.black))
             }
@@ -932,7 +936,7 @@ struct AdventurePaintedMapView: View {
                          with: .color(.black))
         }
         .compositingGroup()
-        .blur(radius: 7)
+        .blur(radius: 3)
         .allowsHitTesting(false)
     }
 }
