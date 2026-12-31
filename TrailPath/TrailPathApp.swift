@@ -707,7 +707,7 @@ struct AdventureCharacterView: View {
     // sprite in the sheet can never bleed into view. Character pixels
     // inside the frame are unchanged; canvas stays consistent.
     static func croppedFrame(_ name: String) -> UIImage {
-        let img = AdventureAssets.image(name)
+        guard let img = AdventureAssets.image(name) else { return UIImage() }
         guard let cg = img.cgImage else { return img }
         let insetX = CGFloat(cg.width) * 0.05, insetY = CGFloat(cg.height) * 0.03
         let rect = CGRect(x: insetX, y: insetY,
