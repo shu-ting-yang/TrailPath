@@ -805,9 +805,9 @@ struct AdventurePaintedMapView: View {
                 let radius = 62.0
                 fog.addEllipse(in: CGRect(x: p.x - radius, y: p.y - radius, width: radius * 2, height: radius * 2))
             }
-            // Each opened viewpoint clears fog around the next
-            // checkpoints, revealing the panorama area ahead.
-            for cp in route.checkpoints.filter({ $0.km > progress.kmDone }).prefix(progress.viewpoints > 0 ? 1 : 0) {
+            // Each opened viewpoint clears one spot only, at an
+            // upcoming checkpoint. No corridor along the route.
+            for cp in route.checkpoints.filter({ $0.km > progress.kmDone }).prefix(max(0, progress.viewpoints)) {
                 let p = point(fraction: route.distanceKm > 0 ? cp.km / route.distanceKm : 0, size: canvasSize)
                 let r = 54.0
                 fog.addEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
