@@ -1115,3 +1115,14 @@ struct StoneEditor:View {
         ToolbarItem(placement:.confirmationAction){Button("Save"){m.state.stoneRecords.append(StoneRecord(eventName:name,date:Days.day(date),category:category,stones:stones,isMajor:isMajor));dismiss()}.disabled(name.isEmpty)}
     } } }
 }
+
+// DIAGNOSTIC STUB (temporary, PR42 bisect): replaces AdventureAssets/
+// AdventureMoroOpaque to isolate the simulator compile failure.
+enum AdventureAssets { static func image(_ name: String) -> UIImage? { nil } }
+enum AdventureMoroOpaqueAssets { static func image(_ name: String) -> UIImage? { nil } }
+struct AdventureAssetImage: View {
+    let name: String
+    var body: some View { Color.clear }
+    func scaledToFit() -> some View { Color.clear }
+    func scaledToFill() -> some View { Color.clear }
+}
