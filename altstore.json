@@ -16,12 +16,12 @@
       "category": "health-fitness",
       "versions": [
         {
-          "version": "1.0.29",
-          "buildVersion": "29",
-          "date": "2026-12-31T06:03:13Z",
-          "localizedDescription": "Automatic build 29 from main.",
-          "downloadURL": "https://github.com/shu-ting-yang/TrailPath/releases/download/build-29/TrailPath.ipa",
-          "size": 5697022,
+          "version": "1.0.32",
+          "buildVersion": "32",
+          "date": "2026-12-31T07:54:09Z",
+          "localizedDescription": "Automatic build 32 from main.",
+          "downloadURL": "https://github.com/shu-ting-yang/TrailPath/releases/download/build-32/TrailPath.ipa",
+          "size": 6117825,
           "minOSVersion": "17.0"
         }
       ],
