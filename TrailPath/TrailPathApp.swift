@@ -721,8 +721,8 @@ struct AdventureCharacterView: View {
     let name: String
     var walking = true
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.12)) { context in
-            let tick = walking ? Int(context.date.timeIntervalSinceReferenceDate / 0.12) : 0
+        TimelineView(.animation(minimumInterval: 0.16)) { context in
+            let tick = walking ? Int(context.date.timeIntervalSinceReferenceDate / 0.16) : 0
             let phase = Double(tick % 8) / 8.0 * Double.pi * 2
             ZStack(alignment: .bottom) {
                 if walking {
