@@ -145,22 +145,23 @@ final class PlannerTests: XCTestCase {
             done: [], state: PlanState(), since: Days.date("2027-01-01"),
             today: Days.date("2027-01-10"))
         let partner = AdventurePartnerTotals(km: 20, strength: 2,
-                                            elevation: 1200, rest: 3,
+                                            elevation: 1200,
                                             character: "penguin")
         let team = Adventure.teamProgress(route: route, mine: mine, partner: partner)
         XCTAssertEqual(team.kmDone, 35)
         XCTAssertEqual(team.strengthSessions, 2)
+        var counter = AdventureRouteCounter(); counter.km = 10; counter.elevation = 1000
+        XCTAssertEqual(Adventure.progress(route: route, counter: counter).viewpoints, 2)
+        XCTAssertEqual(Adventure.progress(route: route, counter: AdventureRouteCounter()).kmDone, 0)
         XCTAssertEqual(team.revealedKm, 62) // fog capped at next checkpoint
         XCTAssertEqual(team.viewpoints, 2)
-        XCTAssertEqual(team.campLevel, 3)
         XCTAssertEqual(team.unlockedCount, 2)
         let capped = Adventure.teamProgress(
             route: route, mine: mine,
             partner: AdventurePartnerTotals(km: 9999, strength: 99,
-                                            elevation: 99999, rest: 99))
+                                            elevation: 99999))
         XCTAssertEqual(capped.kmDone, route.distanceKm)
         XCTAssertTrue(capped.finished)
-        XCTAssertEqual(capped.campLevel, 5)
         let clamped = AdventurePartnerTotals(km: -1, strength: -1,
                                              elevation: -1, rest: -1,
                                              character: "shishigami")
