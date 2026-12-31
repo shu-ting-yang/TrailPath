@@ -523,10 +523,12 @@ struct AdventureView: View {
         ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 12) {
             ForEach(Adventure.teamIcons, id: \.self) { name in
                 Button { character = name } label: {
-                    AdventureCharacterView(name: name, walking: false)
-                        .frame(width: 74, height: 54)
+                    VStack(spacing: 2) {
+                        AdventureCharacterView(name: name, walking: false).frame(width: 74, height: 54)
+                        Text(name.capitalized).font(.caption2.bold()).foregroundStyle(.black)
+                    }
                         .padding(6)
-                        .background(Color.secondary.opacity(character == name ? 0.18 : 0.06))
+                        .background(Color(red: 0.98, green: 0.95, blue: 0.88))
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.orange, lineWidth: character == name ? 3 : 0))
                 }.buttonStyle(.plain).accessibilityLabel("Choose \(name)")
@@ -541,7 +543,7 @@ struct AdventureView: View {
                     Button { partnerCharacter = name; savePartner(partner) } label: {
                         AdventureCharacterView(name: name, walking: false)
                             .frame(width: 56, height: 42).padding(4)
-                            .background(Color.secondary.opacity(partnerCharacter == name ? 0.18 : 0.06))
+                            .background(Color(red: 0.98, green: 0.95, blue: 0.88))
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.teal, lineWidth: partnerCharacter == name ? 3 : 0))
                     }.buttonStyle(.plain).accessibilityLabel("Partner character \(name)")
@@ -665,7 +667,7 @@ struct AdventureCharacterView: View {
                         Capsule().fill(Color.brown.opacity(tick % 2 == 0 ? 0.15 : 0.55)).frame(width: 12, height: 4)
                     }.offset(y: 5)
                 }
-                AdventureAssetImage(name: assetName(frame: tick)).scaledToFit().blendMode(.multiply)
+                AdventureAssetImage(name: assetName(frame: tick)).scaledToFit()
                     .rotationEffect(.degrees(walking ? sin(phase) * (name == "penguin" ? 7 : 2) : 0), anchor: .bottom)
                     .offset(x: walking ? sin(phase) * (name == "penguin" ? 3 : 1) : 0,
                             y: walking ? -abs(sin(phase)) * (name == "penguin" ? 7 : 4) : 0)
@@ -691,6 +693,10 @@ struct AdventurePaintedMapView: View {
     @AppStorage("adventurePartnerCharacter") private var partnerCharacter = "penguin"
     let route: AdventureRoute
     let progress: AdventureProgress
+    @State private var zoom: CGFloat = 1
+    @State private var lastZoom: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @State private var lastPan: CGSize = .zero
     var mapAsset: String {
         switch route.id {
         case "larapinta": return "AdventureLarapintaMap"
@@ -769,17 +775,23 @@ struct AdventurePaintedMapView: View {
                         .font(.caption).foregroundStyle(.white, .black.opacity(0.55))
                         .position(p)
                 }
-                if progress.campLevel > 0 {
-                    AdventureCampView(level: progress.campLevel)
-                        .position(x: team.x - 46, y: team.y + 30)
+                ForEach(progress.camps) { camp in
+                    let cp = point(fraction: route.distanceKm > 0 ? camp.km / route.distanceKm : 0, size: size)
+                    AdventureCampView(level: camp.level)
+                        .position(x: cp.x - 40, y: cp.y + 34)
                 }
                 HStack(alignment: .bottom, spacing: -8) {
                     AdventureCharacterView(name: Adventure.validCharacter(character)).frame(width: 92, height: 64)
                     AdventureCharacterView(name: Adventure.validCharacter(partnerCharacter, fallback: "penguin")).frame(width: 52, height: 70)
                 }
                 .shadow(color: .black.opacity(0.25), radius: 4, y: 3)
-                .position(x: team.x, y: team.y - 28)
+                .scaleEffect(1 / zoom)
+                .position(x: team.x, y: team.y - 28 / zoom)
             }
+            .scaleEffect(zoom)
+            .offset(pan)
+            .gesture(MagnificationGesture().onChanged { v in zoom = min(4, max(1, lastZoom * v)) }.onEnded { _ in lastZoom = zoom })
+            .simultaneousGesture(DragGesture().onChanged { v in if zoom > 1 { pan = CGSize(width: lastPan.width + v.translation.width, height: lastPan.height + v.translation.height) } }.onEnded { _ in lastPan = pan })
         }
          .accessibilityLabel("Painted \(route.name) map, \(Int(progress.fraction * 100)) percent, fog ahead")
     }
@@ -795,7 +807,7 @@ struct AdventurePaintedMapView: View {
             }
             // Each opened viewpoint clears fog around the next
             // checkpoints, revealing the panorama area ahead.
-            for cp in route.checkpoints.filter({ $0.km > progress.kmDone }).prefix(progress.viewpoints) {
+            for cp in route.checkpoints.filter({ $0.km > progress.kmDone }).prefix(progress.viewpoints > 0 ? 1 : 0) {
                 let p = point(fraction: route.distanceKm > 0 ? cp.km / route.distanceKm : 0, size: canvasSize)
                 let r = 54.0
                 fog.addEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
@@ -932,33 +944,16 @@ struct AdventureSceneryView: View {
 struct AdventureCampView: View {
     let level: Int
     var body: some View {
-        HStack(alignment: .bottom, spacing: 3) {
-            if level >= 1 { // lantern
-                ZStack {
-                    Circle().fill(Color.yellow.opacity(0.45)).frame(width: 30, height: 30)
-                    RoundedRectangle(cornerRadius: 4).fill(Color.orange).frame(width: 10, height: 14)
-                }
-            }
-            if level >= 2 { // fire
-                ZStack {
-                    Capsule().fill(Color.brown).frame(width: 20, height: 5).rotationEffect(.degrees(18))
-                    Capsule().fill(Color.brown).frame(width: 20, height: 5).rotationEffect(.degrees(-18))
-                    Image(systemName: "flame.fill").foregroundStyle(.orange).offset(y: -9)
-                }
-            }
-            if level >= 3 { // tent
-                Image(systemName: "tent.fill").font(.title3).foregroundStyle(.teal)
-            }
-            if level >= 4 { // cooking pot
-                Image(systemName: "frying.pan.fill").foregroundStyle(.gray)
-            }
-            if level >= 5 { // spirit companion
-                AdventureCharacterView(name: "jiji", walking: false).frame(width: 40, height: 32)
+        TimelineView(.animation(minimumInterval: 0.18)) { context in
+            let frame = Int(context.date.timeIntervalSinceReferenceDate / 0.18) % 4
+            HStack(alignment: .bottom, spacing: -6) {
+                if level >= 3 { AdventureAssetImage(name: "AdventureCampTent\(frame)").scaledToFit().frame(width: 64, height: 54) }
+                if level >= 2 { AdventureAssetImage(name: "AdventureCampFire\(frame)").scaledToFit().frame(width: 48, height: 42) }
+                if level >= 1 { AdventureAssetImage(name: "AdventureCampLantern\(frame)").scaledToFit().frame(width: 30, height: 44) }
+                if level >= 4 { AdventureAssetImage(name: "AdventureCampPot\(frame)").scaledToFit().frame(width: 44, height: 40) }
+                if level >= 5 { AdventureAssetImage(name: "AdventureCampSpirit\(frame)").scaledToFit().frame(width: 36, height: 42) }
             }
         }
-        .padding(5)
-        .background(Color.white.opacity(0.55))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
         .accessibilityLabel("Camp level \(level)")
     }
 }

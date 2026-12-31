@@ -150,7 +150,7 @@ final class HealthBridge {
             return (.hike, "Walk", .distanceWalkingRunning)
         case .stairClimbing, .stairs:
             return (.hike, "Stair climbing", nil)
-        case .traditionalStrengthTraining, .functionalStrengthTraining, .coreTraining:
+        case .traditionalStrengthTraining, .functionalStrengthTraining, .coreTraining, .crossTraining:
             return (.strength, "Strength training", nil)
         case .cycling:
             return (.cross, indoor == true ? "Indoor cycling" : "Cycling", .distanceCycling)
