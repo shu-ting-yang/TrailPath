@@ -499,9 +499,11 @@ struct AdventureView: View {
         if !c.started {
             // First visit to this map: seed from activities since its
             // own start date, then count only new ones from here.
-            let seed = Adventure.progress(route: route, activities: m.state.activities,
-                                          done: m.state.done, state: m.state, since: since, today: m.today)
-            c.km = seed.kmDone; c.strength = seed.strengthSessions; c.elevation = seed.elevationGain
+            if counters.isEmpty {
+                let seed = Adventure.progress(route: route, activities: m.state.activities,
+                                              done: m.state.done, state: m.state, since: since, today: m.today)
+                c.km = seed.kmDone; c.strength = seed.strengthSessions; c.elevation = seed.elevationGain
+            }
             c.seenActivities = m.state.activities.map(\.id)
             c.seenStrengthDays = Array(m.state.done)
             c.started = true; saveCounter(c); return
@@ -646,6 +648,8 @@ struct AdventureView: View {
         syncCounter()
     }
     .onChange(of: routeID) { _, _ in camera = .region(AdventureMapView.region(for: route)); syncCounter() }
+    .onChange(of: m.state.activities.count) { _, _ in syncCounter() }
+    .onChange(of: m.state.done.count) { _, _ in syncCounter() }
     .sheet(item: $scenery) { cp in AdventureSceneryView(route: route, checkpoint: cp, progress: progress) }
     } }
 }
@@ -823,7 +827,7 @@ struct AdventurePaintedMapView: View {
             }
             .scaleEffect(zoom)
             .offset(pan)
-            .gesture(SimultaneousGesture(
+            .highPriorityGesture(SimultaneousGesture(
                 MagnificationGesture()
                     .onChanged { v in zoom = min(4, max(1, lastZoom * v)) }
                     .onEnded { _ in lastZoom = zoom; if zoom == 1 { pan = .zero; lastPan = .zero } },
@@ -858,9 +862,9 @@ struct AdventurePaintedMapView: View {
             }
             // Elevation: one visible spot per viewpoint, at upcoming
             // checkpoints only. Spot only, no corridor.
-            for cp in route.checkpoints.filter({ $0.km > progress.kmDone }).prefix(max(0, progress.viewpoints)) {
+            for cp in route.checkpoints.filter({ $0.km > max(progress.kmDone, progress.revealedKm) }).prefix(max(0, progress.viewpoints)) {
                 let p = point(fraction: route.distanceKm > 0 ? cp.km / route.distanceKm : 0, size: canvasSize)
-                let r = 58.0
+                let r = 74.0
                 context.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
                              with: .color(.black))
             }
