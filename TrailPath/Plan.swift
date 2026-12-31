@@ -773,14 +773,16 @@ enum Adventure {
         let mine = activities.filter { Days.day($0.start) >= start && Days.day($0.start) <= Days.day(today) }
         let kmDone = mine.filter { $0.sport.foot }
             .compactMap(\.km).filter { $0 > 0 && $0 < 300 }.reduce(0, +)
-        let imported = mine.filter { $0.sport == .strength || $0.title.localizedCaseInsensitiveContains("strength") }.count
-        var marked = 0
+        // Count distinct strength days: imported workout (strength,
+        // weight/resistance titles, cross-training mapped upstream)
+        // or manually marked strength plan day. Same day = one.
+        var strengthDays = Set(mine.filter { a in
+            a.sport == .strength || ["strength","weight","resistance","gym"].contains { a.title.localizedCaseInsensitiveContains($0) }
+        }.map { Days.day($0.start) })
         for id in done where Days.date(id) >= start && Days.date(id) <= Days.day(today) {
-            if Planner.session(Days.date(id), state, today: today).sport == .strength { marked += 1 }
+            if Planner.session(Days.date(id), state, today: today).sport == .strength { strengthDays.insert(Days.date(id)) }
         }
-        // Imported and manually-done can describe the same session;
-        // take the larger count rather than double-counting.
-        let strength = max(imported, marked)
+        let strength = strengthDays.count
         let nextCheckpointKm = route.checkpoints.first { $0.km > kmDone }?.km ?? route.distanceKm
         let revealed = min(nextCheckpointKm, kmDone + Double(strength) * fogPerStrengthKm)
         let elevation = mine.filter { $0.sport.foot }.compactMap(\.elevation).filter { $0 > 0 && $0 < 10000 }.reduce(0, +)
@@ -840,12 +842,11 @@ enum Adventure {
         team.strengthSessions = max(0, mine.strengthSessions) + partner.strength
         team.elevationGain = max(0, mine.elevationGain) + partner.elevation
         team.restDays = max(0, mine.restDays) + partner.rest
-        if partner.rest > 0 {
-            if let last = team.camps.last, abs(last.km - team.kmDone) < 0.01 {
-                team.camps[team.camps.count - 1].level = min(5, last.level + partner.rest)
-            } else if team.camps.last.map({ abs($0.km - team.kmDone) >= 0.01 }) ?? true {
-                team.camps.append(AdventureCamp(km: team.kmDone, level: min(5, partner.rest)))
-            }
+        // Partner rest upgrades the existing camp only; without a
+        // date/location it must not create a camp at current km,
+        // which would move as the team advances.
+        if partner.rest > 0, !team.camps.isEmpty {
+            team.camps[team.camps.count - 1].level = min(5, team.camps[team.camps.count - 1].level + partner.rest)
         }
         team.campLevel = team.camps.last?.level ?? 0
         team.viewpoints = Int(team.elevationGain / elevationPerViewpoint)
