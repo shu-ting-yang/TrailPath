@@ -884,7 +884,7 @@ struct AdventurePaintedMapView: View {
                 }
                 .shadow(color: .black.opacity(0.25), radius: 4, y: 3)
                 .scaleEffect(1 / zoom)
-                .rotationEffect(-rotation)
+                .rotationEffect(.degrees(-rotation.degrees))
                 .position(x: team.x, y: team.y - 28 / zoom)
             }
             .scaleEffect(zoom)
