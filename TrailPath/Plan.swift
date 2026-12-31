@@ -705,13 +705,7 @@ struct AdventureProgress: Equatable {
     var strengthSessions: Int; var revealedKm: Double
     var unlockedCount: Int
     var elevationGain: Double = 0; var viewpoints: Int = 0
-    var viewpointProgress: Double = 0; var restDays: Int = 0
-    var campLevel: Int = 0
-    var camps: [AdventureCamp] = []
-}
-struct AdventureCamp: Equatable, Identifiable {
-    var km: Double; var level: Int
-    var id: String { "\(km)-\(level)" }
+    var viewpointProgress: Double = 0
 }
 
 /// Partner contribution to Adventure: aggregate totals only.
@@ -724,27 +718,39 @@ struct AdventurePartnerTotals: Codable, Equatable {
     var km: Double = 0
     var strength: Int = 0
     var elevation: Double = 0
-    var rest: Int = 0
     var character: String = "penguin"
     init(km: Double = 0, strength: Int = 0, elevation: Double = 0,
-         rest: Int = 0, character: String = "penguin") {
+         character: String = "penguin") {
         self.km = max(0, km.isFinite ? km : 0)
         self.strength = max(0, strength)
         self.elevation = max(0, elevation.isFinite ? elevation : 0)
-        self.rest = max(0, rest)
         self.character = Adventure.validCharacter(character, fallback: "penguin")
     }
     // Tolerant decoding: missing keys default, negatives clamp,
     // an unknown character falls back instead of breaking the tab.
-    enum CodingKeys: String, CodingKey { case km, strength, elevation, rest, character }
+    enum CodingKeys: String, CodingKey { case km, strength, elevation, character }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(km: try c.decodeIfPresent(Double.self, forKey: .km) ?? 0,
                   strength: try c.decodeIfPresent(Int.self, forKey: .strength) ?? 0,
                   elevation: try c.decodeIfPresent(Double.self, forKey: .elevation) ?? 0,
-                  rest: try c.decodeIfPresent(Int.self, forKey: .rest) ?? 0,
                   character: try c.decodeIfPresent(String.self, forKey: .character) ?? "penguin")
     }
+}
+
+/// Persisted counters for ONE route. Each map owns its walking km,
+/// strength sessions, elevation and partner totals; switching maps
+/// never carries numbers across. Seen IDs stop double counting.
+struct AdventureRouteCounter: Codable, Equatable {
+    var km: Double = 0
+    var strength: Int = 0
+    var elevation: Double = 0
+    var partnerKm: Double = 0
+    var partnerStrength: Int = 0
+    var partnerElevation: Double = 0
+    var seenActivities: [String] = []
+    var seenStrengthDays: [String] = []
+    var started: Bool = false
 }
 
 enum Adventure {
@@ -773,9 +779,6 @@ enum Adventure {
         let mine = activities.filter { Days.day($0.start) >= start && Days.day($0.start) <= Days.day(today) }
         let kmDone = mine.filter { $0.sport.foot }
             .compactMap(\.km).filter { $0 > 0 && $0 < 300 }.reduce(0, +)
-        // Count distinct strength days: imported workout (strength,
-        // weight/resistance titles, cross-training mapped upstream)
-        // or manually marked strength plan day. Same day = one.
         var strengthDays = Set(mine.filter { a in
             a.sport == .strength || ["strength","weight","resistance","gym"].contains { a.title.localizedCaseInsensitiveContains($0) }
         }.map { Days.day($0.start) })
@@ -786,26 +789,6 @@ enum Adventure {
         let nextCheckpointKm = route.checkpoints.first { $0.km > kmDone }?.km ?? route.distanceKm
         let revealed = min(nextCheckpointKm, kmDone + Double(strength) * fogPerStrengthKm)
         let elevation = mine.filter { $0.sport.foot }.compactMap(\.elevation).filter { $0 > 0 && $0 < 10000 }.reduce(0, +)
-        // Camps stay where built: walk events in date order; rest
-        // builds at current km, moving on leaves camp behind and the
-        // next rest starts a new camp from level 1.
-        var rest = 0
-        var camps: [AdventureCamp] = []
-        var kmSoFar = 0.0
-        let restDates = done.filter { Days.date($0) >= start && Days.date($0) <= Days.day(today) && Planner.session(Days.date($0), state, today: today).sport == .rest }.map { Days.date($0) }.sorted()
-        let footByDay = Dictionary(grouping: mine.filter { $0.sport.foot }, by: { Days.day($0.start) })
-        let allDays = Set(footByDay.keys).union(restDates).sorted()
-        for day in allDays {
-            if restDates.contains(day) {
-                rest += 1
-                if let last = camps.last, abs(last.km - kmSoFar) < 0.01 {
-                    camps[camps.count - 1].level = min(5, last.level + 1)
-                } else {
-                    camps.append(AdventureCamp(km: kmSoFar, level: 1))
-                }
-            }
-            kmSoFar += (footByDay[day] ?? []).compactMap(\.km).filter { $0 > 0 && $0 < 300 }.reduce(0, +)
-        }
         return AdventureProgress(
             kmDone: kmDone,
             fraction: route.distanceKm > 0 ? min(1, kmDone / route.distanceKm) : 0,
@@ -815,15 +798,29 @@ enum Adventure {
             unlockedCount: route.checkpoints.filter { $0.km <= kmDone }.count,
             elevationGain: elevation,
             viewpoints: Int(elevation / elevationPerViewpoint),
-            viewpointProgress: elevation.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint,
-            restDays: rest,
-            campLevel: camps.last?.level ?? 0,
-            camps: camps)
+            viewpointProgress: elevation.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint)
     }
 
 
     /// Approved characters only; legacy saved values migrate
     /// ("wolf" from the first prototype is Moro).
+    static func progress(route: AdventureRoute, counter: AdventureRouteCounter) -> AdventureProgress {
+        let km = min(route.distanceKm, max(0, counter.km + counter.partnerKm))
+        let strength = max(0, counter.strength + counter.partnerStrength)
+        let elevation = max(0, counter.elevation + counter.partnerElevation)
+        let next = route.checkpoints.first { $0.km > km }?.km ?? route.distanceKm
+        return AdventureProgress(
+            kmDone: km,
+            fraction: route.distanceKm > 0 ? min(1, km / route.distanceKm) : 0,
+            finished: km >= route.distanceKm,
+            strengthSessions: strength,
+            revealedKm: min(next, km + Double(strength) * fogPerStrengthKm),
+            unlockedCount: route.checkpoints.filter { $0.km <= km }.count,
+            elevationGain: elevation,
+            viewpoints: Int(elevation / elevationPerViewpoint),
+            viewpointProgress: elevation.truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint)
+    }
+
     static func validCharacter(_ name: String, fallback: String = defaultIcon) -> String {
         if teamIcons.contains(name) { return name }
         if name == "wolf" { return "moro" }
@@ -833,7 +830,7 @@ enum Adventure {
     /// One team progress: my progress plus the partner's aggregate
     /// totals, summed with the same rules (km capped at the route,
     /// strength fog capped at the next checkpoint, elevation opens
-    /// viewpoints, rest builds camp). The result carries team sums
+    /// viewpoints, elevation opens viewpoints). The result carries team sums
     /// only — no split, health, GPS or dates.
     static func teamProgress(route: AdventureRoute, mine: AdventureProgress,
                              partner: AdventurePartnerTotals) -> AdventureProgress {
@@ -841,14 +838,6 @@ enum Adventure {
         team.kmDone = min(route.distanceKm, max(0, mine.kmDone) + partner.km)
         team.strengthSessions = max(0, mine.strengthSessions) + partner.strength
         team.elevationGain = max(0, mine.elevationGain) + partner.elevation
-        team.restDays = max(0, mine.restDays) + partner.rest
-        // Partner rest upgrades the existing camp only; without a
-        // date/location it must not create a camp at current km,
-        // which would move as the team advances.
-        if partner.rest > 0, !team.camps.isEmpty {
-            team.camps[team.camps.count - 1].level = min(5, team.camps[team.camps.count - 1].level + partner.rest)
-        }
-        team.campLevel = team.camps.last?.level ?? 0
         team.viewpoints = Int(team.elevationGain / elevationPerViewpoint)
         team.viewpointProgress = team.elevationGain
             .truncatingRemainder(dividingBy: elevationPerViewpoint) / elevationPerViewpoint
